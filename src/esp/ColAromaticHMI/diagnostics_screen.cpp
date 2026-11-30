@@ -31,6 +31,7 @@ static lv_obj_t *tempValue = NULL;
 static lv_obj_t *colorValue = NULL;
 static lv_obj_t *gasValue = NULL;
 static lv_obj_t *dutyValue = NULL;
+static lv_obj_t *motorValue = NULL;
 static lv_obj_t *activeFaultsValue = NULL;
 static lv_obj_t *latchedFaultsValue = NULL;
 static lv_obj_t *eventRows[DIAG_EVENT_ROWS] = {NULL};
@@ -59,6 +60,18 @@ static void pairCb(lv_event_t *e) {
             "Pairing request sent. The controller clears its link state and "
             "answers with a fresh frame.",
             ALERT_INFO);
+}
+
+/* Drum motor is a service function: the controller only honours it while no
+   roast session is live (dispatchHmi refuses with SESSION_ACTIVE otherwise),
+   so these buttons are a manual test / cleaning aid, not the roast path.
+   b = 0 keeps the firmware default speed. */
+static void motorCb(lv_event_t *e) {
+  const uint8_t cmd = (uint8_t)(intptr_t)lv_event_get_user_data(e);
+  if (!hmiCmdSetMotor(cmd, 0)) {
+    showAlert("LINK DOWN", "Could not send the motor command: no link.",
+              ALERT_ERROR);
+  }
 }
 
 /* ---- widgets ------------------------------------------------------------ */
@@ -149,12 +162,15 @@ lv_obj_t *createDiagnosticsScreen() {
   colorValue = createInfoRow(leftCard, "Colour sensor", "-");
   gasValue = createInfoRow(leftCard, "BME688 gas", "-");
   dutyValue = createInfoRow(leftCard, "Duty cmd/applied", "-");
+  motorValue = createInfoRow(leftCard, "Drum motor", "-");
   hmiInfoValue = createInfoRow(leftCard, "Panel uptime / heap", "-");
 
   /* ---------------- right: faults, events, actions ---------------- */
   lv_obj_t *rightCard = createCard(content, 370, 400);
   lv_obj_set_flex_flow(rightCard, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(rightCard, 2, 0);
+  lv_obj_set_scrollbar_mode(rightCard, LV_SCROLLBAR_MODE_AUTO);
+  lv_obj_set_scroll_dir(rightCard, LV_DIR_VER);
 
   createSectionTitle(rightCard, "ACTIVE FAULTS");
   activeFaultsValue = lv_label_create(rightCard);
@@ -179,6 +195,33 @@ lv_obj_t *createDiagnosticsScreen() {
     lv_label_set_text(eventRows[i], "");
     lv_obj_set_style_text_font(eventRows[i], FONT_SMALL, 0);
     lv_obj_set_style_text_color(eventRows[i], COLOR_TEXT_SECONDARY, 0);
+  }
+
+  createDivider(rightCard);
+  createSectionTitle(rightCard, "DRUM MOTOR (idle only)");
+  {
+    lv_obj_t *motorRow = lv_obj_create(rightCard);
+    lv_obj_set_size(motorRow, LV_PCT(100), 40);
+    lv_obj_set_style_bg_opa(motorRow, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(motorRow, 0, 0);
+    lv_obj_set_style_pad_all(motorRow, 0, 0);
+    lv_obj_set_scrollbar_mode(motorRow, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_flex_flow(motorRow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(motorRow, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(motorRow, 6, 0);
+
+    lv_obj_t *mStop = createButton(motorRow, "STOP", 100, 34, &style_btn_danger);
+    lv_obj_set_user_data(mStop, (void *)(intptr_t)MOTOR_CMD_STOP);
+    lv_obj_add_event_cb(mStop, motorCb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *mFwd = createButton(motorRow, "FWD", 100, 34, &style_btn_nav);
+    lv_obj_set_user_data(mFwd, (void *)(intptr_t)MOTOR_CMD_FORWARD);
+    lv_obj_add_event_cb(mFwd, motorCb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *mRev = createButton(motorRow, "REV", 100, 34, &style_btn_nav);
+    lv_obj_set_user_data(mRev, (void *)(intptr_t)MOTOR_CMD_REVERSE);
+    lv_obj_add_event_cb(mRev, motorCb, LV_EVENT_CLICKED, NULL);
   }
 
   lv_obj_t *btnRow = lv_obj_create(rightCard);
@@ -281,6 +324,13 @@ void updateDiagnosticsScreen() {
     lv_label_set_text_fmt(dutyValue, "%u%% / %u%%  relay %s",
                           (unsigned)st.dutyCmd, (unsigned)st.dutyApp,
                           st.relayOn ? "on" : "off");
+  }
+  if (lv_obj_is_valid(motorValue)) {
+    const char *mstate = st.motorOn
+        ? (st.motorDir ? "forward" : "reverse")
+        : "stopped";
+    lv_label_set_text_fmt(motorValue, "%s  %d sps", mstate, st.motorSpeedSps);
+    setValueColor(motorValue, st.motorOn ? COLOR_SUCCESS : COLOR_TEXT_SECONDARY);
   }
   if (lv_obj_is_valid(hmiInfoValue)) {
     lv_label_set_text_fmt(hmiInfoValue, "%lu s / %lu KB",

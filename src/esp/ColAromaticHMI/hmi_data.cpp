@@ -214,6 +214,7 @@ const char *hmiEventText(uint8_t type) {
     case EV_ROAST_HEARTBEAT: return "HEARTBEAT";
     case EV_COOLING_UNVERIFIED: return "COOL?";
     case EV_HEATER_COMMAND: return "HEATER";
+    case EV_MOTOR: return "MOTOR";
     default: return "EVENT";
   }
 }
@@ -233,6 +234,7 @@ static const HmiFaultName FAULT_NAMES[] = {
     {F_HMI_LINK_LOST, "HMI_LINK_LOST"},
     {F_ENOSE_HOT, "ENOSE_HOT"},
     {F_HOST_TIMEOUT, "HOST_TIMEOUT"},
+    {F_MOTOR, "MOTOR"},
 };
 
 void hmiFaultText(uint16_t mask, char *out, size_t n) {

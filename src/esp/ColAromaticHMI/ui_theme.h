@@ -82,9 +82,9 @@
 
 /* ---- refresh cadence --------------------------------------------------- */
 /* The controller sends a state frame every LINK_STATE_PERIOD_MS (500 ms);
-   updating faster than that would only redraw identical values. */
+   updating faster than that would only redraw identical values. Charts sample
+   on their own time base (analytics_screen.cpp CHART_SAMPLE_MS). */
 #define UI_TICK_MS 250
-#define UI_SAMPLE_TICKS (CHART_SAMPLE_MS / UI_TICK_MS)
 
 /* ---- animation --------------------------------------------------------- */
 #define ANIM_SCREEN_TRANS 200

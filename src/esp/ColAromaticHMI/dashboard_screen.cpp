@@ -28,6 +28,7 @@ static lv_meter_indicator_t *tempNeedle = NULL;
 static lv_obj_t *tempValueLabel = NULL;
 static lv_obj_t *targetLabel = NULL;
 static lv_obj_t *elapsedLabel = NULL;
+static lv_obj_t *scoreLabel = NULL;
 static lv_obj_t *stageValueLabel = NULL;
 static lv_obj_t *stageMethodLabel = NULL;
 static lv_obj_t *rorValueLabel = NULL;
@@ -230,10 +231,12 @@ lv_obj_t *createDashboardScreen() {
                         LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
   createValueCard(cardsRow, "RoR  \xC2\xB0" "C/min", &rorValueLabel,
-                  COLOR_CHART_ROR, 140);
-  createValueCard(cardsRow, "Duty  %", &dutyValueLabel, COLOR_ACCENT, 140);
+                  COLOR_CHART_ROR, 105);
+  createValueCard(cardsRow, "Duty  %", &dutyValueLabel, COLOR_ACCENT, 105);
+  createValueCard(cardsRow, "roast score", &scoreLabel, COLOR_CHART_COLOR,
+                  105);
   lv_obj_t *stageCard = createValueCard(cardsRow, "stage", &stageValueLabel,
-                                        COLOR_TEXT_PRIMARY, 140);
+                                        COLOR_TEXT_PRIMARY, 105);
   stageMethodLabel = lv_label_create(stageCard);
   lv_label_set_text(stageMethodLabel, "");
   lv_obj_set_style_text_font(stageMethodLabel, FONT_SMALL, 0);
@@ -425,6 +428,19 @@ void updateDashboardScreen() {
   }
   if (lv_obj_is_valid(dutyBar)) {
     lv_bar_set_value(dutyBar, connected ? (int)st.dutyApp : 0, LV_ANIM_OFF);
+  }
+  /* Roast score: an uncalibrated browning proxy (0 = charred .. 100 = raw),
+     not a colour measurement (REQ-COL-004 / docs/13). Shown only while the
+     sensor is valid so a dead channel never masquerades as a reading. */
+  if (lv_obj_is_valid(scoreLabel)) {
+    if (connected && st.roastScore != LINK_ROAST_SCORE_NA) {
+      lv_label_set_text_fmt(scoreLabel, "%u /100",
+                            (unsigned)st.roastScore);
+      lv_obj_set_style_text_color(scoreLabel, COLOR_CHART_COLOR, 0);
+    } else {
+      lv_label_set_text(scoreLabel, "-- /100");
+      lv_obj_set_style_text_color(scoreLabel, COLOR_TEXT_SECONDARY, 0);
+    }
   }
   if (lv_obj_is_valid(stageValueLabel)) {
     lv_label_set_text(stageValueLabel,
