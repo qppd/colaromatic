@@ -178,7 +178,7 @@ void dispatchSerial(const Command &cmd) {
       }
       break;
 
-    case Command::PING:
+    case Command::CMD_PING:
       hostLink.reportStatus(millis(), heaterSafety.hostLinkAlive(millis()));
       break;
 
