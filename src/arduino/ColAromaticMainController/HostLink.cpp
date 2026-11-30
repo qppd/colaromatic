@@ -49,11 +49,11 @@ void HostLink::parse(const String &line, Command &cmd) {
   } else if (line.equals("CMD,RESET")) {
     cmd.type = Command::CMD_RESET;
   } else if (line.equals("CMD,POLL")) {
-    cmd.type = Command::POLL;
-  } else if (line.equals("PING")) {
-    cmd.type = Command::PING;
+      cmd.type = Command::POLL;
+    } else if (line.equals("PING")) {
+      cmd.type = Command::CMD_PING;
+    }
   }
-}
 
 // ---- telemetry side ------------------------------------------------------
 

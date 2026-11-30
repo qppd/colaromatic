@@ -23,7 +23,7 @@ struct Command {
     SET_AUDIO,
     CMD_ESTOP,
     CMD_RESET,
-    PING,
+    CMD_PING,
     POLL,
     IGNORED,   // known but reserved (SET,RATE): accepted, not acted on
     UNKNOWN,   // not in the command table: reported as UNKNOWN_COMMAND
