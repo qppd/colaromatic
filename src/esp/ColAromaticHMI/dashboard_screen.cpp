@@ -183,7 +183,7 @@ lv_obj_t *createDashboardScreen() {
   /* left: gauge + readouts */
   lv_obj_t *gaugeBox = lv_obj_create(content);
   lv_obj_set_size(gaugeBox, 290, CONTENT_HEIGHT - 2 * SIDE_PADDING);
-  lv_obj_align(gaugeBox, LV_ALIGN_LEFT_TOP, 0, 0);
+  lv_obj_align(gaugeBox, LV_ALIGN_TOP_LEFT, 0, 0);
   lv_obj_set_style_bg_opa(gaugeBox, LV_OPA_TRANSP, 0);
   lv_obj_set_style_border_width(gaugeBox, 0, 0);
   lv_obj_set_style_pad_all(gaugeBox, 0, 0);
@@ -213,7 +213,7 @@ lv_obj_t *createDashboardScreen() {
   /* right: cards, quality line, navigation */
   lv_obj_t *rightCol = lv_obj_create(content);
   lv_obj_set_size(rightCol, 440, CONTENT_HEIGHT - 2 * SIDE_PADDING);
-  lv_obj_align(rightCol, LV_ALIGN_RIGHT_TOP, 0, 0);
+  lv_obj_align(rightCol, LV_ALIGN_TOP_RIGHT, 0, 0);
   lv_obj_set_style_bg_opa(rightCol, LV_OPA_TRANSP, 0);
   lv_obj_set_style_border_width(rightCol, 0, 0);
   lv_obj_set_style_pad_all(rightCol, 0, 0);
@@ -372,7 +372,7 @@ void updateDashboardScreen() {
 
   /* ---- temperature ---- */
   const bool haveTemp = connected && st.tempC10 != INT16_MIN;
-  if (lv_obj_is_valid(tempNeedle)) {
+  if (lv_obj_is_valid(tempMeter)) {
     int gauge = GAUGE_TEMP_MIN;
     if (haveTemp) {
       gauge = st.tempC10 / 10;
