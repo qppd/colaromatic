@@ -27,9 +27,9 @@ static const uint32_t BEACON_PERIOD_MS  = 500;
 static const uint32_t CMD_PERIOD_MS     = 2000;   // send a test command every 2 s
 static const uint32_t LINK_TIMEOUT_MS_  = 5000;    // mark offline after 5 s
 
-/* ---- panel UART pins (ESP32-S3 UART2 default) -------------------------- */
-static const int RX_PIN = 15;   // RXD2 ← Mega TX1 (19) through level shifter
-static const int TX_PIN = 16;   // TXD2 → Mega RX1 (18)
+/* ---- panel UART pins (Waveshare 7″ UART2 connector) -------------------- */
+static const int RX_PIN = 44;   // UART2 connector RX ← Mega TX1 (19) through level shifter
+static const int TX_PIN = 43;   // UART2 connector TX → Mega RX1 (18)
 
 /* ---- frame buffer + seq ---------------------------------------------- */
 static uint8_t  s_tx[sizeof(LinkHeader) + LINK_MAX_PAYLOAD];

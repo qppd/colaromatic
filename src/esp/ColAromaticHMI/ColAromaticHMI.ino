@@ -27,8 +27,8 @@
  *
  * SETUP
  *   The link is a cable, not a radio: there is no MAC to pair. Wire the
- *   Mega TX1 (19) through a level shifter to the panel's UART2 RX (GPIO15),
- *   and the panel's UART2 TX (GPIO16) to the Mega RX1 (18), plus GND to GND
+ *   Mega TX1 (19) through a level shifter to the panel's UART2 RX (GPIO44),
+ *   and the panel's UART2 TX (GPIO43) to the Mega RX1 (18), plus GND to GND
  *   (docs/04_wiring_and_pinmap.md).
  *   Power both boards and they are paired; DIAGNOSTICS -> RESTART LINK asks the
  *   controller to restart the link if the beacons ever get out of sync.

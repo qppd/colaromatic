@@ -31,14 +31,15 @@
 
 #include "LinkFrames.h"
 
-/* Panel UART pins. Serial2 on the ESP32-S3 defaults to RXD2=GPIO15 /
- * TXD2=GPIO16, which are not used by the display, touch or expander.
- * Override in the build only if the fitted harness rewires them. */
+/* Panel UART pins. Waveshare ESP32-S3-Touch-LCD-7 UART2 connector:
+ * RX = GPIO44, TX = GPIO43.  These are wired to the Mega's Serial1
+ * (TX1=19 / RX1=18) through a level shifter.  Override only if the
+ * fitted harness rewires them. */
 #ifndef PIN_HMI_RX
-#define PIN_HMI_RX 15
+#define PIN_HMI_RX 44
 #endif
 #ifndef PIN_HMI_TX
-#define PIN_HMI_TX 16
+#define PIN_HMI_TX 43
 #endif
 
 /* OP_PAIR argument the controller requires (CONF.h HMI_PAIR_MAGIC). */

@@ -67,9 +67,9 @@
 /* --- HMI link ---------------------------------------------------------- */
 /* Serial1 is fixed to these pins on the Mega (no pin args on AVR):
  *   TX1 = 19, RX1 = 18. Cross-wire to the panel's UART2:
- *     Mega TX1 (19) -> level shifter -> panel RXD2 (GPIO15)
- *     Mega RX1 (18) <- panel TXD2 (GPIO16)   (3.3 V is enough for the Mega)
+ *     Mega TX1 (19) -> level shifter -> panel UART2 RX (GPIO44)
+ *     Mega RX1 (18) <- panel UART2 TX (GPIO43)   (3.3 V is enough for the Mega)
  *     GND common. Do NOT connect the panel's 5 V supply to the Mega's 5 V rail.
  * Level-shift the Mega TX line (or use a divider) before it reaches the panel RX. */
-#define PIN_HMI_TX          19   // TX1 -> panel RXD2 (15)
-#define PIN_HMI_RX          18   // RX1 <- panel TXD2 (16)
+#define PIN_HMI_TX          19   // TX1 -> panel UART2 RX (44)
+#define PIN_HMI_RX          18   // RX1 <- panel UART2 TX (43)
