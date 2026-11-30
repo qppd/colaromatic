@@ -15,8 +15,9 @@ struct CrackEvent {
  * AcousticSensor — envelope microphone for crack detection.
  *
  * Disabled by default (AUDIO_ENABLED_DEFAULT 0) and unvalidated: the
- * threshold is raw ADC peak-to-peak counts and must be calibrated against a
- * real first crack before the host may trust the event (REQ-STAGE-004).
+ * threshold is raw 10-bit ADC peak-to-peak counts (0..1023) and must be
+ * calibrated against a real first crack before the host may trust the event
+ * (REQ-STAGE-004).
  * The host still requires its own confidence threshold and, for stage
  * changes, operator confirmation.
  *

@@ -2,19 +2,19 @@
  * ColAromatic — HMI touch panel firmware (PROVISIONAL)
  *
  * ESP32-S3-Touch-LCD-4.3 panel. Renders the operator interface and talks to
- * the machine controller (src/esp/ColAromatic) over ESP-NOW, addressed by MAC.
+ * the Arduino Mega 2560 controller over a cabled UART (Serial1, 115200 8N1).
  * There is no PC in the machine and no network: the panel and the controller
  * are the whole system.
  *
  *   HMI.ino              this file — setup()/loop() orchestration
- *   esp_now_link.*       ESP-NOW transport, pairing, beacons (LinkFrames.h)
+ *   serial_link.*        UART transport, framing, beacons (LinkFrames.h)
  *   hmi_data.*           the panel's locked copy of the controller telemetry
  *   screen_manager.*     screen lifecycle and navigation
- *   boot_screen.*        splash with both MACs and the link state
+ *   boot_screen.*        splash with the UART port and the link state
  *   dashboard_screen.*   live roast: temperature, RoR, duty, stage, actions
  *   control_screen.*     profile, mode, setpoint, manual duty, fan, stage
  *   analytics_screen.*   temperature/target, RoR, colour and gas curves
- *   diagnostics_screen.* link, inputs, faults, events, re-pair, fault reset
+ *   diagnostics_screen.* link, inputs, faults, events, motor test, fault reset
  *   alert_popup.*        safety trips, refusals, endpoint, completion
  *   ui_theme.h           geometry, palette, fonts
  *   ui_styles.*          shared LVGL styles and widget helpers
@@ -26,12 +26,11 @@
  * substitute for the machine's physical E-stop and thermal cutoff.
  *
  * SETUP
- *   1. Flash the controller. Its serial log prints "controller MAC ...".
- *   2. Paste that MAC into CONTROLLER_PEER_MAC in esp_now_link.h (or leave it
- *      zero and use DIAGNOSTICS -> RE-PAIR), then flash this panel.
- *   3. Paste this panel's MAC (shown on the boot screen and in DIAGNOSTICS)
- *      into HMI_PEER_MAC in the controller's CONF.h and flash it.
- *   Both firmwares must use the same LINK_WIFI_CHANNEL (LinkFrames.h).
+ *   The link is a cable, not a radio: there is no MAC to pair. Wire the
+ *   Mega TX1 (18) through a level shifter to this panel's RX (15), the panel
+ *   TX (16) to Mega RX1 (19), and GND to GND (docs/04_wiring_and_pinmap.md).
+ *   Power both boards and they are paired; DIAGNOSTICS -> RESTART LINK asks the
+ *   controller to restart the link if the beacons ever get out of sync.
  *
  * The board support files (lvgl_v8_port.*, esp_panel_board_custom_conf.h) are
  * taken from the reference MultiDryerHMI sketch, which ran on the same
@@ -40,13 +39,12 @@
  */
 
 #include <Arduino.h>
-#include <esp_mac.h>
 #include <esp_display_panel.hpp>
 #include <lvgl.h>
 
 #include "alert_popup.h"
 #include "hmi_data.h"
-#include "esp_now_link.h"
+#include "serial_link.h"
 #include "lvgl_v8_port.h"
 #include "screen_manager.h"
 #include "ui_styles.h"
@@ -68,21 +66,19 @@ void setup() {
   delay(200);  // let the USB-CDC port settle before the first log lines
   Serial.println("=== ColAromatic HMI ===");
 
-  /* Print the station MAC before anything that can fail: it is the value that
-     has to be pasted into the controller's HMI_PEER_MAC. */
+  /* Log the transport so a wiring mistake shows up in the console before the
+     first screen. The MAC is no longer part of pairing (UART point-to-point). */
   {
-    uint8_t mac[6] = {0};
-    if (esp_read_mac(mac, ESP_MAC_WIFI_STA) == ESP_OK) {
-      char text[24];
-      linkMacText(mac, text, sizeof(text));
-      Serial.printf("[HMI] MAC (station): %s\n", text);
-    }
+    char port[40];
+    linkPortText(port, sizeof(port));
+    Serial.printf("[HMI] controller link: %s\n", port);
   }
 
   hmiInit();
 
-  /* Radio first: the panel can then pair while the display is still coming up,
-     and a display failure does not leave a daemon-less board. */
+  /* Transport first: the panel beacons while the display is still coming up,
+     and a display failure does not leave a dead controller thinking it has a
+     live panel. */
   linkInit();
 
   Serial.println("[HMI] initializing display board...");
@@ -125,8 +121,8 @@ void setup() {
 }
 
 void loop() {
-  /* Beacons, the link timeout and any pending re-pair. Everything drawn on the
-     screen is fed from the frames this receives. */
+  /* Beacons, the link timeout and any pending link restart. Everything drawn on
+     the screen is fed from the frames this receives. */
   linkUpdate(millis());
   delay(5);
 }

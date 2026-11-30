@@ -3,10 +3,14 @@
 #include <Wire.h>
 
 bool EnoseSensor::begin() {
-  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+  /* Mega hardware I2C is fixed to 20 (SDA) / 21 (SCL); Wire.begin() with no
+     arguments uses those pins. */
+#if BME_USE_I2C
+  Wire.begin();
+#endif
 
-  _ready = _bme.begin(ENOSE_I2C_ADDR_LOW, &Wire) ||
-           _bme.begin(ENOSE_I2C_ADDR_HIGH, &Wire);
+  _ready = _bme.begin(ENOSE_I2C_ADDR_LOW) ||
+           _bme.begin(ENOSE_I2C_ADDR_HIGH);
   if (!_ready) {
     _flag = 2;
     _fault = "BME_INIT_FAIL";

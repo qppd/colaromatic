@@ -3,14 +3,14 @@
 #include <Arduino.h>
 #include <stdio.h>
 
-#include "esp_now_link.h"
 #include "hmi_data.h"
 #include "screen_manager.h"
+#include "serial_link.h"
 #include "ui_styles.h"
 #include "ui_theme.h"
 
 static lv_obj_t *statusLabel = NULL;
-static lv_obj_t *peerLabel = NULL;
+static lv_obj_t *portLabel = NULL;
 static uint32_t bootStartMs = 0;
 static bool leaving = false;
 
@@ -37,26 +37,15 @@ lv_obj_t *createBootScreen() {
   lv_obj_set_style_text_color(subtitle, COLOR_TEXT_SECONDARY, 0);
   lv_obj_align(subtitle, LV_ALIGN_CENTER, 0, -30);
 
-  /* The two MACs are the pairing instructions: one goes into the controller's
-     HMI_PEER_MAC, the other must appear here for the panel to talk to it. */
-  uint8_t self[6];
-  linkSelfMac(self);
-  char selfText[24];
-  linkMacText(self, selfText, sizeof(selfText));
-
-  lv_obj_t *selfLabel = lv_label_create(scr);
-  lv_label_set_text_fmt(selfLabel, "panel MAC  %s", selfText);
-  lv_obj_set_style_text_font(selfLabel, FONT_SMALL, 0);
-  lv_obj_set_style_text_color(selfLabel, COLOR_TEXT_DIM, 0);
-  lv_obj_align(selfLabel, LV_ALIGN_CENTER, 0, 20);
-
-  char peerText[24];
-  linkMacText(linkPeerMac(), peerText, sizeof(peerText));
-  peerLabel = lv_label_create(scr);
-  lv_label_set_text_fmt(peerLabel, "controller  %s", peerText);
-  lv_obj_set_style_text_font(peerLabel, FONT_SMALL, 0);
-  lv_obj_set_style_text_color(peerLabel, COLOR_TEXT_DIM, 0);
-  lv_obj_align(peerLabel, LV_ALIGN_CENTER, 0, 46);
+  /* The link is a cable, not a radio: there is nothing to pair. Show the
+     transport so an engineer can confirm the wiring from the splash alone. */
+  char portText[40];
+  linkPortText(portText, sizeof(portText));
+  portLabel = lv_label_create(scr);
+  lv_label_set_text_fmt(portLabel, "controller  %s", portText);
+  lv_obj_set_style_text_font(portLabel, FONT_SMALL, 0);
+  lv_obj_set_style_text_color(portLabel, COLOR_TEXT_DIM, 0);
+  lv_obj_align(portLabel, LV_ALIGN_CENTER, 0, 46);
 
   statusLabel = lv_label_create(scr);
   lv_label_set_text(statusLabel, "waiting for the controller...");
@@ -90,15 +79,10 @@ void updateBootScreen() {
       lv_label_set_text(statusLabel, "waiting for the controller...");
     }
   }
-  if (lv_obj_is_valid(peerLabel)) {
-    char peerText[24];
-    linkMacText(linkPeerMac(), peerText, sizeof(peerText));
-    lv_label_set_text_fmt(peerLabel, "controller  %s", peerText);
-  }
 
   /* Leave as soon as the link is up (after the splash has been readable), or
-     after BOOT_MAX_SHOW_MS so an unpaired panel still reaches the UI and can
-     be paired from DIAGNOSTICS instead of locking up on the splash. */
+     after BOOT_MAX_SHOW_MS so an unwired panel still reaches the UI and the
+     engineer can see the transport on DIAGNOSTICS. */
   const bool ready = connected && elapsed >= BOOT_MIN_SHOW_MS;
   if (ready || elapsed >= BOOT_MAX_SHOW_MS) {
     leaving = true;

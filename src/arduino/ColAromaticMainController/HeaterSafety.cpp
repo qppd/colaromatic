@@ -1,15 +1,12 @@
 #include "HeaterSafety.h"
 
 void HeaterSafety::begin() {
-  pinMode(PIN_SSR_HEATER, OUTPUT);
-  pinMode(PIN_SSR_HEATER_2, OUTPUT);
-  applyOutput(false);
+  _heater1.begin();
+  _heater2.begin();
+  _fan.begin();
 
-  pinMode(PIN_SSR_FAN, OUTPUT);
-  writeFan(0);
-
-  /* GPIO 35 was rejected: input-only pins have no internal pull-up, so
-     INPUT_PULLUP there would silently do nothing and leave this floating. */
+  /* Active-low dry contact to GND, internal pull-up enabled. The pin has no
+     special boot function on the Mega, so it cannot hold the board in reset. */
   pinMode(PIN_ESTOP_IN, INPUT_PULLUP);
   _estopPinRaw = (digitalRead(PIN_ESTOP_IN) == LOW);
   _estopDebounceMs = millis();
@@ -227,11 +224,11 @@ bool HeaterSafety::relayPhaseOn(uint32_t nowMs) const {
 
 void HeaterSafety::applyOutput(bool on) {
   _outputOn = on;
-  digitalWrite(PIN_SSR_HEATER, on ? HIGH : LOW);
-  digitalWrite(PIN_SSR_HEATER_2, on ? HIGH : LOW);
+  _heater1.set(on);
+  _heater2.set(on);
 }
 
 void HeaterSafety::writeFan(uint8_t percent) {
   _fanOn = (percent > 0);
-  digitalWrite(PIN_SSR_FAN, _fanOn ? HIGH : LOW);
+  _fan.set(_fanOn);
 }

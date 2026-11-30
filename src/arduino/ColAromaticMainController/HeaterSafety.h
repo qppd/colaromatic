@@ -5,6 +5,7 @@
 #include "CONF.h"
 #include "PINS.h"
 #include "LinkFrames.h"
+#include "ActuatorOutput.h"
 
 /*
  * HeaterSafety — actuator outputs and every on-board interlock.
@@ -21,7 +22,7 @@
  * non-zero fan request runs the fan at full speed.
  *
  * Heater authority comes from either link:
- *   - the HMI (ESP-NOW): the normal operator path. Silence for
+ *   - the HMI (UART Serial1): the normal operator path. Silence for
  *     LINK_TIMEOUT_MS removes authority (TRIP_HMI_LINK_LOST).
  *   - the USB serial service link: kept for bench work with no HMI present.
  *     Silence for HOST_TIMEOUT_MS removes authority (TRIP_HOST_TIMEOUT).
@@ -71,7 +72,7 @@ class HeaterSafety {
      for the "no valid probe, no heat" interlock and both backstops. */
   void setProbeReading(float temperatureC);
 
-  /* Link supervision. onHmiFrame refreshes the ESP-NOW watchdog; onHostFrame
+  /* Link supervision. onHmiFrame refreshes the UART watchdog; onHostFrame
      refreshes the USB serial watchdog (recognized commands only). */
   void onHmiFrame(uint32_t nowMs);
   void onHostFrame(uint32_t nowMs);
@@ -111,6 +112,15 @@ class HeaterSafety {
   void applyOutput(bool on);
   void writeFan(uint8_t percent);
   bool relayPhaseOn(uint32_t nowMs) const;
+
+  /* Polarity and boot state come from CONF.h, so a wiring change is a config
+     change rather than a code change. */
+  ActuatorOutput _heater1{PIN_SSR_HEATER, CONF_SSR1_ACTIVE_HIGH != 0,
+                          CONF_SSR1_BOOT_ON != 0};
+  ActuatorOutput _heater2{PIN_SSR_HEATER_2, CONF_SSR2_ACTIVE_HIGH != 0,
+                          CONF_SSR2_BOOT_ON != 0};
+  ActuatorOutput _fan{PIN_SSR_FAN, CONF_RELAY_ACTIVE_HIGH != 0,
+                      CONF_RELAY_BOOT_ON != 0};
 
   float _duty = 0.0f;       // requested duty; cleared by every trip
   bool _outputOn = false;   // actual pin state

@@ -4,21 +4,20 @@
 #include <stddef.h>
 
 /*
- * LinkFrames — ESP-NOW frame contract between the machine controller
- * (src/esp/ColAromatic, ESP32 38-pin) and the HMI touch panel
- * (src/esp/HMI, ESP32-S3-Touch-LCD-4.3).
+ * LinkFrames — UART frame contract between the machine controller
+ * (src/arduino/ColAromaticMainController, Arduino Mega 2560) and the HMI
+ * touch panel (src/esp/ColAromaticHMI, ESP32-S3-Touch-LCD-4.3).
  *
- * SINGLE SOURCE OF TRUTH for the radio protocol documented in
- * docs/05_serial_protocol.md §7. This file lives in src/esp/common/ and is
- * copied verbatim into both sketch folders (Arduino IDE only compiles files
- * inside the sketch folder). A pytest (src/tests/test_firmware_tables.py)
- * fails if the three copies ever diverge.
+ * SINGLE SOURCE OF TRUTH for the panel protocol. This file is copied
+ * verbatim into both sketch folders (Arduino IDE only compiles files inside
+ * the sketch folder). Keep the two copies byte-identical.
  *
- * Transport: ESP-NOW unicast to the paired peer MAC, no AP, no internet.
- * ESP-NOW payloads are limited to 250 bytes; every frame here is far below
- * that. Every frame carries a CRC16 so a corrupt radio frame is dropped
- * before it can change machine state, and a sequence number so the repeated
- * delivery of a command is applied exactly once.
+ * Transport: 115200 baud, 8N1, on the Mega's Serial1 (18/19) and a free
+ * UART on the ESP32-S3. There is no addressing: the cable defines the peer.
+ * Because a UART is a byte stream, every frame starts with LINK_MAGIC and
+ * LINK_VERSION so the receiver can resynchronise after noise or a partial
+ * frame. Every frame carries a CRC16, a corrupt frame is dropped, and a
+ * sequence number makes the repeated delivery of a command idempotent.
  */
 
 #define LINK_MAGIC   0xCAu
@@ -26,17 +25,20 @@
 
 /* Timing contract (both sides). A sender that misses LINK_TIMEOUT_MS of
    frames from its peer must declare the link lost. The controller reacts to
-   HMI silence by removing heater authority (see docs/05 §7.4). */
+   HMI silence by removing heater authority (see docs/05). */
 #define LINK_BEACON_PERIOD_MS  500u   // HMI -> controller alive beacon
 #define LINK_STATE_PERIOD_MS   500u   // controller -> HMI telemetry
 #define LINK_TIMEOUT_MS        5000u  // 10 missed frames = link lost
 #define LINK_CMD_REPEATS       3u     // each command sent 3x, applied once
-#define LINK_PAIR_WINDOW_MS    60000u // pairing open after boot / on demand
+#define LINK_PAIR_WINDOW_MS    60000u // link restart window after boot / demand
 
-/* Both boards must rendezvous on one WiFi channel: ESP-NOW only hears
-   frames on the sender's channel. Chosen away from WiFi AP channel 6 by
-   convention; change here only — it is baked into both firmwares. */
-#define LINK_WIFI_CHANNEL      1u
+/* UART line settings, shared so a wiring note cannot drift from the code. */
+#define LINK_UART_BAUD         115200u
+
+/* Largest payload either side may send. LinkState is the largest frame and
+   stays well below this. A frame claiming a longer payload is discarded by
+   the parser before it can overrun a buffer. */
+#define LINK_MAX_PAYLOAD       128u
 
 /* ---- Frame header (12 bytes, little endian) --------------------------- */
 struct __attribute__((packed)) LinkHeader {
@@ -49,14 +51,14 @@ struct __attribute__((packed)) LinkHeader {
   uint16_t crc;      // CRC16/CCITT over header-without-crc + payload
 };
 
-#define LINK_FLAG_PAIR 0x01u  // sender is pairing / accepts a pairing peer
+#define LINK_FLAG_PAIR 0x01u  // sender is (re)starting the link / alive
 
 enum LinkFrameKind : uint8_t {
-  LINK_BEACON = 1,  // HMI -> controller: alive + pairing request
+  LINK_BEACON = 1,  // HMI -> controller: alive + link restart request
   LINK_STATE  = 2,  // controller -> HMI: telemetry snapshot
   LINK_CMD    = 3,  // HMI -> controller: operator command
   LINK_ACK    = 4,  // controller -> HMI: command result
-  LINK_EVENT  = 5,  // controller -> HMI: stage/fault/session event for the SD log
+  LINK_EVENT  = 5,  // controller -> HMI: stage/fault/session event
 };
 
 /* ---- Beacon: HMI -> controller ---------------------------------------- */
@@ -69,10 +71,10 @@ struct __attribute__((packed)) LinkBeacon {
 /* ---- State: controller -> HMI ----------------------------------------- */
 struct __attribute__((packed)) LinkState {
   uint32_t uptimeMs;
-  uint32_t sessionMs;      // roast elapsed seconds (0 when idle)
+  uint32_t sessionMs;      // roast elapsed milliseconds (0 when idle)
   int16_t tempC10;         // degC * 10, INT16_MIN when unavailable
   int16_t rorCpm10;        // degC/min * 10, INT16_MIN when unavailable
-  int16_t setpointC10;     // current target degC * 10 (manual setpoint or trajectory)
+  int16_t setpointC10;     // current target degC * 10 (manual or trajectory)
   uint8_t tempQuality;     // LinkTempQuality
   uint8_t roastState;      // LinkRoastState
   uint8_t mode;            // LinkMode
@@ -81,8 +83,8 @@ struct __attribute__((packed)) LinkState {
   uint8_t stageConfirmed;  // 1 = operator confirmed, 0 = estimated
   uint8_t dutyCmd;         // requested duty %
   uint8_t dutyApp;         // applied (shaped) duty %
-  uint8_t fanPct;          // fan output: 0 = off, 100 = on (SSR, no PWM)
-  uint8_t relayOn;         // 1 = SSR pin currently high
+  uint8_t fanPct;          // fan output: 0 = off, 100 = on (relay, no PWM)
+  uint8_t relayOn;         // 1 = heater output currently energised
   uint8_t profileIdx;      // selected profile (0xFF = none)
   uint8_t endpointPending; // 1 = controller waits for operator confirmation
   uint16_t faultsActive;   // LinkFaultBit mask, currently active
@@ -90,15 +92,24 @@ struct __attribute__((packed)) LinkState {
   uint32_t clearHz;        // TCS3200 clear channel (raw, uncalibrated)
   int32_t gasOhmMilli;     // BME688 gas resistance mOhm, INT32_MIN = n/a
   uint8_t colorStatus;     // LinkColorStatus (calibration state, informational)
-  uint8_t reserved0;
+  uint8_t roastScore;      // 0 = charred .. 100 = raw green bean, 0xFF = n/a
+  uint8_t motorOn;         // drum motor energised (1) / stopped (0)
+  uint8_t motorDir;        // 1 = roast direction, 0 = reverse (when motorOn)
+  uint32_t redHz;          // TCS3200 red channel (raw, uncalibrated)
+  uint32_t greenHz;        // TCS3200 green channel
+  uint32_t blueHz;         // TCS3200 blue channel
+  int16_t humidityPct10;   // BME688 RH * 10, INT16_MIN = n/a
+  uint16_t pressureHpa10;  // BME688 pressure hPa * 10, 0 = n/a
+  int16_t enoseTempC10;    // BME688 sensor temperature * 10, INT16_MIN = n/a
+  int16_t motorSpeedSps;   // current commanded drum speed, steps/s (signed)
   uint16_t reserved1;
 };
 
 /* ---- Command: HMI -> controller --------------------------------------- */
 struct __attribute__((packed)) LinkCmd {
   uint8_t opcode;  // LinkOpcode
-  uint8_t a;       // argument 0 (duty %, profile index, mode, stage)
-  int16_t b;       // argument 1 (setpoint degC * 10)
+  uint8_t a;       // argument 0 (duty %, profile index, mode, stage, motor)
+  int16_t b;       // argument 1 (setpoint degC * 10, motor speed/dir)
 };
 
 enum LinkOpcode : uint8_t {
@@ -114,8 +125,10 @@ enum LinkOpcode : uint8_t {
   OP_CONFIRM_STAGE = 10,  // a = LinkStage to confirm forward
   OP_CONFIRM_ENDPOINT = 11, // operator accepts a pending endpoint -> cooling
   OP_SET_SETPOINT = 12,   // b = manual/auto setpoint degC * 10
-  OP_SET_FAN = 13,        // a = fan % (0 = off, non-zero = on; SSR, no PWM)
-  OP_PAIR = 14,           // force pairing mode (a = magic 0x5A)
+  OP_SET_FAN = 13,        // a = fan % (0 = off, non-zero = on; relay, no PWM)
+  OP_PAIR = 14,           // restart the UART link (a = magic 0x5A)
+  OP_SET_MOTOR = 15,      // a: 0 = stop, 1 = forward, 2 = reverse
+                          // b: speed steps/s (0 = use the firmware default)
 };
 
 /* ---- Ack: controller -> HMI ------------------------------------------- */
@@ -155,9 +168,10 @@ enum LinkEventType : uint8_t {
   EV_ENDPOINT_PENDING = 5,
   EV_CRACK = 6,
   EV_SESSION_START = 7,
-  EV_ROAST_HEARTBEAT = 8,      // periodic row for the panel's volatile event log
+  EV_ROAST_HEARTBEAT = 8,      // periodic row for the panel's volatile log
   EV_COOLING_UNVERIFIED = 9,   // cooling ended without a verified reading
   EV_HEATER_COMMAND = 10,      // applied duty changed by >= 5 %
+  EV_MOTOR = 11,               // drum motor started/stopped/reversed
 };
 
 /* ---- Shared enums ------------------------------------------------------ */
@@ -208,7 +222,20 @@ enum LinkColorStatus : uint8_t {
   COLOR_INVALID = 3,
 };
 
-/* Fault mask shared with the panel (docs/01 section K, docs/08 section 4). */
+enum LinkMotorState : uint8_t {
+  MOTOR_OFF = 0,
+  MOTOR_FORWARD = 1,
+  MOTOR_REVERSE = 2,
+};
+
+/* Motor command argument (LinkCmd.a for OP_SET_MOTOR). */
+enum LinkMotorCmd : uint8_t {
+  MOTOR_CMD_STOP = 0,
+  MOTOR_CMD_FORWARD = 1,
+  MOTOR_CMD_REVERSE = 2,
+};
+
+/* Fault mask shared with the panel (docs/01 section K). */
 enum LinkFaultBit : uint16_t {
   F_TEMP_INVALID  = 1u << 0,
   F_TEMP_STALE    = 1u << 1,
@@ -219,11 +246,13 @@ enum LinkFaultBit : uint16_t {
   F_HMI_LINK_LOST = 1u << 6,
   F_ENOSE_HOT     = 1u << 7,  // warning only
   F_HOST_TIMEOUT  = 1u << 8,  // serial service link watchdog
+  F_MOTOR         = 1u << 9,  // drum motor driver fault / not configured
 };
 
 /* Profile index sentinel: no profile selected. */
 #define LINK_PROFILE_NONE 0xFFu
 #define LINK_SETPOINT_UNCHANGED ((int16_t)0x8000)
+#define LINK_ROAST_SCORE_NA 0xFFu
 
 /* ---- CRC16/CCITT (poly 0x1021, init 0xFFFF) --------------------------- */
 static inline uint16_t linkCrc16(const uint8_t *data, size_t len) {

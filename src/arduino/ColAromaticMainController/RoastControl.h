@@ -12,7 +12,7 @@
  *
  * A port of the host engine's session semantics (src/colaromatic/app/engine.py)
  * onto the machine controller, so the roaster behaves the same way when it is
- * driven only from the HMI touch panel over ESP-NOW:
+ * driven only from the HMI touch panel over the UART link (serial_link):
  *
  *   - states: IDLE -> RUNNING (manual duty or automatic control)
  *             -> COOLING -> DONE, with HOLD as a duty-zero flag inside RUNNING

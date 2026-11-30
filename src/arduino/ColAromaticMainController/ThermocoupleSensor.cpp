@@ -21,7 +21,9 @@ constexpr uint32_t kSpiHz = 1000000;  // datasheet allows up to 4 MHz
 bool ThermocoupleSensor::begin() {
   pinMode(PIN_TC_CS, OUTPUT);
   digitalWrite(PIN_TC_CS, HIGH);  // idle high: the chip converts while CS is high
-  SPI.begin(PIN_TC_SCK, PIN_TC_SO, -1, PIN_TC_CS);
+  /* Arduino Mega hardware SPI: 50 = MISO, 52 = SCK, 53 = SS. The MAX6675 is
+     read-only, so MOSI (51) is not connected or used. */
+  SPI.begin();
   /* SO is high-impedance between reads. Keep the internal pull-up on so an
      unplugged module reads 0xFFFF (open thermocouple) instead of floating to
      a plausible-looking 0 C. The chip overrides it while CS is low. */

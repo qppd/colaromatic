@@ -14,6 +14,9 @@
  * never in the interlock path: a BME688 reading takes on the order of 200 ms
  * and must not delay a heater trip (CONF.h REPORT_PERIOD_MS).
  *
+ * The Mega uses the hardware I2C bus (20/21). BME_USE_I2C in CONF.h is fixed
+ * to 1 for this board; the software-SPI wiring of the reference is not used.
+ *
  * The gas response is raw sensor response, not an aroma identity, and stays
  * DEGRADED (flag 1) until the warm-up placeholder expires.
  */

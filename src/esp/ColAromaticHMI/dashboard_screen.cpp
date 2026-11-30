@@ -17,9 +17,9 @@
 #include <stdio.h>
 
 #include "alert_popup.h"
-#include "esp_now_link.h"
 #include "hmi_data.h"
 #include "screen_manager.h"
+#include "serial_link.h"
 #include "ui_styles.h"
 #include "ui_theme.h"
 

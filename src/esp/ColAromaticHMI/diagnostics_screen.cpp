@@ -1,11 +1,11 @@
 /*
  * diagnostics_screen.cpp — link, sensor and fault detail.
  *
- * This is the screen a commissioning engineer leaves open: the MACs (needed to
- * fill in HMI_PEER_MAC on the controller), the age of the last telemetry
- * frame, the state of every input the controller reports, the active and
- * latched fault masks, the controller's recent events, and the two service
- * actions (clear latches, re-pair).
+ * This is the screen a commissioning engineer leaves open: the transport
+ * (UART port and pins, needed if a cable is mis-wired), the age of the last
+ * telemetry frame, the state of every input the controller reports, the
+ * active and latched fault masks, the controller's recent events, and the two
+ * service actions (clear latches, re-pair / link restart).
  */
 
 #include "diagnostics_screen.h"
@@ -14,9 +14,9 @@
 #include <stdio.h>
 
 #include "alert_popup.h"
-#include "esp_now_link.h"
 #include "hmi_data.h"
 #include "screen_manager.h"
+#include "serial_link.h"
 #include "ui_styles.h"
 #include "ui_theme.h"
 
@@ -24,8 +24,7 @@
 
 static lv_obj_t *linkDot = NULL;
 static lv_obj_t *linkValue = NULL;
-static lv_obj_t *peerMacValue = NULL;
-static lv_obj_t *selfMacValue = NULL;
+static lv_obj_t *transportValue = NULL;
 static lv_obj_t *pairedValue = NULL;
 static lv_obj_t *ageValue = NULL;
 static lv_obj_t *tempValue = NULL;
@@ -56,8 +55,9 @@ static void resetFaultsCb(lv_event_t *e) {
 static void pairCb(lv_event_t *e) {
   (void)e;
   linkOpenPairing(millis());
-  showAlert("PAIRING",
-            "Pairing request sent.\nThe panel is now advertising for a controller.",
+  showAlert("LINK RESTART",
+            "Pairing request sent. The controller clears its link state and "
+            "answers with a fresh frame.",
             ALERT_INFO);
 }
 
@@ -137,9 +137,10 @@ lv_obj_t *createDiagnosticsScreen() {
   lv_obj_set_style_text_font(linkValue, FONT_SMALL, 0);
   lv_obj_set_style_text_color(linkValue, COLOR_TEXT_PRIMARY, 0);
 
-  pairedValue = createInfoRow(leftCard, "Paired", "no");
-  selfMacValue = createInfoRow(leftCard, "Panel MAC", "-");
-  peerMacValue = createInfoRow(leftCard, "Controller MAC", "-");
+  char portText[40];
+  linkPortText(portText, sizeof(portText));
+  transportValue = createInfoRow(leftCard, "Transport", portText);
+  pairedValue = createInfoRow(leftCard, "Hearing controller", "no");
   ageValue = createInfoRow(leftCard, "Last frame", "never");
 
   createDivider(leftCard);
@@ -194,8 +195,8 @@ lv_obj_t *createDiagnosticsScreen() {
                                     170, 44, &style_btn_nav);
   lv_obj_add_event_cb(resetBtn, resetFaultsCb, LV_EVENT_CLICKED, NULL);
 
-  lv_obj_t *pairBtn = createButton(btnRow, LV_SYMBOL_WIFI " RE-PAIR", 160, 44,
-                                   &style_btn_nav);
+  lv_obj_t *pairBtn = createButton(btnRow, LV_SYMBOL_REFRESH " RESTART LINK",
+                                   160, 44, &style_btn_nav);
   lv_obj_add_event_cb(pairBtn, pairCb, LV_EVENT_CLICKED, NULL);
 
   return scr;
@@ -222,15 +223,9 @@ void updateDiagnosticsScreen() {
     lv_label_set_text(pairedValue, linkPaired() ? "yes" : "no");
     setValueColor(pairedValue, linkPaired() ? COLOR_TEXT_PRIMARY : COLOR_WARNING);
   }
-  if (lv_obj_is_valid(selfMacValue)) {
-    uint8_t self[6];
-    linkSelfMac(self);
-    linkMacText(self, text, sizeof(text));
-    lv_label_set_text(selfMacValue, text);
-  }
-  if (lv_obj_is_valid(peerMacValue)) {
-    linkMacText(linkPeerMac(), text, sizeof(text));
-    lv_label_set_text(peerMacValue, text);
+  if (lv_obj_is_valid(transportValue)) {
+    linkPortText(text, sizeof(text));
+    lv_label_set_text(transportValue, text);
   }
   if (lv_obj_is_valid(ageValue)) {
     const uint32_t last = linkLastRxMs();

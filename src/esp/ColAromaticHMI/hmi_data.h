@@ -1,9 +1,10 @@
 /*
  * hmi_data.h — the HMI's copy of the machine state.
  *
- * Everything the screens draw comes from here. The radio task (ESP-NOW receive
- * callback) writes it, the LVGL task reads it; every write and every snapshot
- * goes through one mutex so a screen can never see a half-updated struct.
+ * Everything the screens draw comes from here. The UART link handler
+ * (serial_link.cpp) writes it, the LVGL task reads it; every write and every
+ * snapshot goes through one mutex so a screen can never see a half-updated
+ * struct.
  *
  * Nothing here is authoritative for the machine: the controller owns the roast
  * session, the duty and every safety latch. The only local state is what the
@@ -68,7 +69,7 @@ extern HmiData hmi;
 
 void hmiInit();
 
-/* Called from ESP-NOW receive context. */
+/* Called from the UART link handler context. */
 void hmiOnState(const LinkState &st, uint32_t nowMs);
 void hmiOnAck(const LinkAck &ack, uint32_t nowMs);
 void hmiOnEvent(const LinkEvent &ev, uint32_t nowMs);

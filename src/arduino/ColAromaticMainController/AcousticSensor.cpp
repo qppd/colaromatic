@@ -22,9 +22,10 @@ void AcousticSensor::service(uint32_t nowMs) {
     return;
   }
 
-  /* Coarse peak-to-peak envelope over a short window. The threshold must be
-     calibrated against first-crack audio for the actual drum and microphone. */
-  uint16_t minValue = 4095;
+  /* Coarse peak-to-peak envelope over a short window. The Mega ADC is 10-bit
+     (0..1023). The threshold must be calibrated against first-crack audio for
+     the actual drum and microphone. */
+  uint16_t minValue = 1023;
   uint16_t maxValue = 0;
   uint32_t start = millis();
   while ((millis() - start) < AUDIO_SAMPLE_WINDOW_MS) {

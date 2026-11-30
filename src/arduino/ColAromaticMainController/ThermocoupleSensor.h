@@ -28,9 +28,9 @@
  * internal pull-up. The independent hardware thermal cutoff is still the only
  * protection against a false reading (docs/13_known_limitations.md).
  *
- * Wiring: many MAX6675 breakouts are 5 V boards. Check the module's logic
- * level before connecting SO to the ESP32 (3.3 V); use a 3.3 V module or a
- * level shifter on SO/SCK/CS if it is a 5 V board.
+ * Wiring: the Arduino Mega is a 5 V board, which matches the common 5 V
+ * MAX6675 breakout. SO/SCK/CS are on the hardware SPI pins 50/52/53, so the
+ * SPI library is used rather than bit-banging.
  */
 class ThermocoupleSensor {
  public:

@@ -1,49 +1,51 @@
 /*
- * ColAromatic — ESP32 machine controller (PROVISIONAL FIRMWARE)
+ * ColAromatic — Arduino Mega 2560 machine controller (PROVISIONAL FIRMWARE)
  *
  * Arduino IDE sketch. The machine runs standalone: the roast control loop,
  * safety supervisor and session recording run on THIS board, and the operator
- * talks to it from the HMI touch panel over ESP-NOW. There is no PC in the
- * machine (docs/02_architecture.md). The USB serial link is kept as a
- * service/bench port only.
+ * talks to it from the HMI touch panel over a UART (Serial1, 115200 8N1).
+ * There is no PC in the machine (docs/02_architecture.md). The USB serial
+ * link is kept as a service/bench port only.
  *
- *   ColAromatic.ino   this file — setup()/loop() orchestration
+ *   ColAromaticMainController.ino  this file — setup()/loop() orchestration
  *   PINS.h            every GPIO assignment (single source of truth)
  *   CONF.h            firmware-only timing/threshold constants
- *   GenConfig.h       GENERATED from src/config/system.json         (do not edit)
- *   GenFuzzy.h        GENERATED from src/config/controllers/*.json  (do not edit)
- *   GenProfiles.h     GENERATED from src/config/profiles/*.json     (do not edit)
- *   HeaterSafety.*    heater/fan SSR outputs, E-stop, both link watchdogs, latches
+ *   GenConfig.h       generated/hand-maintained process limits
+ *   GenFuzzy.h        fuzzy controller tables
+ *   GenProfiles.h     the 12 bean/roast-level profiles
+ *   HeaterSafety.*    heater/fan outputs, E-stop, both link watchdogs, latches
+ *   ActuatorOutput.*  one digital output with configurable active level
+ *   Tb6600Nema17.*    TB6600 driver + NEMA17 drum motor
  *   RoastControl.*    session states, RoR, stages, endpoint, duty shaping
  *   Fuzzy.*           Mamdani inference (same algorithm as the host tooling)
  *   ColorSetpoint.*   fuzzy colour error -> temperature setpoint (outer loop)
  *   Pid.*             PID temperature -> heater duty (inner loop)
- *   HmiLink.*         ESP-NOW link to the touch panel (LinkFrames.h)
+ *   HmiLink.*         UART link to the touch panel (LinkFrames.h)
  *   HostLink.*        the ASCII serial protocol (docs/05_serial_protocol.md)
- *   ThermocoupleSensor.*  MAX6675 K-type probe
+ *   ThermocoupleSensor.*  MAX6675 K-type probe (hardware SPI)
  *   ColorSensor.*     TCS3200 light-to-frequency
- *   EnoseSensor.*     BME688 gas sensor
+ *   EnoseSensor.*     BME688 gas sensor (hardware I2C)
  *   AcousticSensor.*  envelope microphone / crack detection
  *
  * SAFETY NOTES — read before energising anything
  *  - This firmware is NOT the independent protection required for the heater
  *    circuit (REQ-SAFE-001). A separately wired thermal cutoff or mechanical
- *    thermostat must remove heater power without the ESP32.
+ *    thermostat must remove heater power without the Mega.
  *  - Every interlock is evaluated on every loop pass: an invalid thermocouple,
  *    a stale reading, an E-stop, over-temperature, an RoR runaway or silence
  *    from BOTH links removes heater power within one pass.
  *  - A trip clears the duty request as well as the output, so recovery needs
  *    a fresh command from a live operator (and latches need a cool reset).
- *  - Heater and fan each have their own SSR. The heater uses on/off
- *    time-proportioning computed HERE, phase-aligned to millis(). The fan SSR
- *    is on/off only: no PWM, so any non-zero fan request runs it at full
+ *  - Heater and fan each have their own output. The heater uses on/off
+ *    time-proportioning computed HERE, phase-aligned to millis(). The fan
+ *    relay is on/off only: no PWM, so any non-zero fan request runs it at full
  *    speed. Phase-angle or random-fire SSRs must NOT be driven this way.
  *  - Every threshold is provisional and REQUIRES_CALIBRATION; treat a serial
  *    monitor session with no mains connected as the only safe first test.
  */
 
 #include <Arduino.h>
-#include <esp_mac.h>
+#include <string.h>
 
 #include "PINS.h"
 #include "CONF.h"
@@ -56,6 +58,7 @@
 #include "HmiLink.h"
 #include "RoastControl.h"
 #include "ColorSetpoint.h"
+#include "Tb6600Nema17.h"
 
 HeaterSafety heaterSafety;
 HostLink hostLink;
@@ -65,10 +68,18 @@ ThermocoupleSensor thermocouple;
 ColorSensor colorSensor;
 EnoseSensor enoseSensor;
 AcousticSensor acousticSensor;
+Tb6600Nema17 drumMotor;
 
 uint32_t lastReportMs = 0;
 bool reportNow = false;
 bool sessionWasLive = false;
+
+/* Drumb motor state. A live roast owns the motor; while idle the operator may
+   run it from the panel for cleaning or a manual test. */
+bool drumManualOn = false;
+bool drumManualForward = true;
+bool drumAppliedOn = false;
+bool drumAppliedForward = true;
 
 /* ---- helpers ------------------------------------------------------------ */
 
@@ -98,6 +109,19 @@ static bool sessionLive() {
   return s == ROAST_RUNNING || s == ROAST_HOLD || s == ROAST_COOLING;
 }
 
+static void setDrum(bool on, bool forward) {
+  if (on) {
+    if (!drumAppliedOn || forward != drumAppliedForward) {
+      drumMotor.startContinuous(forward);
+      drumAppliedOn = true;
+      drumAppliedForward = forward;
+    }
+  } else if (drumAppliedOn) {
+    drumMotor.stop();
+    drumAppliedOn = false;
+  }
+}
+
 static void abortSessionForTrip(uint32_t now, HeaterSafety::Trip trip) {
   const char *code = tripCodeText(trip);
   char reason[28];
@@ -106,6 +130,7 @@ static void abortSessionForTrip(uint32_t now, HeaterSafety::Trip trip) {
       (trip == HeaterSafety::TRIP_ESTOP_INPUT) ? "aborted_estop" : "aborted_safety";
   hmiLink.sendEvent(EV_FAULT_TRIP, (uint8_t)trip, 0, 0, roast.sessionMs(now), reason);
   roast.abortToCooling(reason, status);
+  drumManualOn = false;
 }
 
 static void reportFaultEverywhere(const char *code) {
@@ -140,6 +165,7 @@ void dispatchSerial(const Command &cmd) {
     case Command::CMD_ESTOP:
       heaterSafety.engageEstop();
       roast.abortToCooling("safety:serial_estop", "aborted_estop");
+      drumManualOn = false;
       reportFaultEverywhere("ESTOP_ENGAGED");
       break;
 
@@ -201,6 +227,7 @@ void dispatchHmi(const HmiLink::Command &hc, uint32_t now) {
     case OP_ESTOP:
       heaterSafety.engageEstop();
       roast.abortToCooling("safety:operator_estop", "aborted_estop");
+      drumManualOn = false;
       hmiLink.sendEvent(EV_FAULT_TRIP, F_ESTOP, 0, 0, roast.sessionMs(now),
                         "OPERATOR_ESTOP");
       text = "OK";
@@ -245,13 +272,41 @@ void dispatchHmi(const HmiLink::Command &hc, uint32_t now) {
       }
       break;
 
+    case OP_SET_MOTOR: {
+      if (sessionLive()) {
+        result = ACK_STATE;
+        text = "SESSION_ACTIVE";
+        break;
+      }
+      if (cmd.a > MOTOR_CMD_REVERSE) {
+        result = ACK_ARG;
+        text = "BAD_MOTOR_CMD";
+        break;
+      }
+      if (cmd.b > 0) {
+        /* Optional speed override, clamped to a sane drum range. */
+        int16_t sps = cmd.b;
+        if (sps < 100) sps = 100;
+        if (sps > 3000) sps = 3000;
+        drumMotor.setMaxSpeed((float)sps);
+      }
+      if (cmd.a == MOTOR_CMD_STOP) {
+        drumManualOn = false;
+        text = "MOTOR_OFF";
+      } else {
+        drumManualOn = true;
+        drumManualForward = (cmd.a == MOTOR_CMD_FORWARD);
+        text = drumManualForward ? "MOTOR_FORWARD" : "MOTOR_REVERSE";
+      }
+      hmiLink.sendEvent(EV_MOTOR, cmd.a, 0, 0, roast.sessionMs(now), text);
+      break;
+    }
+
     case OP_PAIR:
       if (cmd.a == HMI_PAIR_MAGIC) {
-        /* Acknowledge first: opening pairing drops the peer we would answer
-           on. The HMI clears its own stored peer on the same command. */
         hmiLink.sendAck(hc.seq, ACK_OK, cmd.opcode,
                         heaterSafety.activeFaults(now) | roast.extraFaults(),
-                        "PAIRING_OPEN");
+                        "LINK_RESTARTED");
         hmiLink.openPairing(now);
         ackAfterSend = false;
       } else {
@@ -319,12 +374,32 @@ void buildState(LinkState &st, uint32_t now) {
   st.relayOn = heaterSafety.heaterOutput() ? 1 : 0;
   st.profileIdx = roast.profileIdx();
   st.endpointPending = roast.endpointPending() ? 1 : 0;
-  st.faultsActive = heaterSafety.activeFaults(now) | roast.extraFaults();
+
+  uint16_t active = heaterSafety.activeFaults(now) | roast.extraFaults();
+  const float sensorT = enoseSensor.sensorTempC();
+  if (!isnan(sensorT) && sensorT > GEN_ENOSE_MAX_C) active |= F_ENOSE_HOT;
+  st.faultsActive = active;
   st.faultsLatched = heaterSafety.latchedFaults();
+
   st.clearHz = colorSensor.clearHz();
+  st.redHz = colorSensor.redHz();
+  st.greenHz = colorSensor.greenHz();
+  st.blueHz = colorSensor.blueHz();
+  st.roastScore = colorSensor.valid() ? colorSensor.roastScore()
+                                     : LINK_ROAST_SCORE_NA;
 
   const float gas = enoseSensor.gasOhm();
   st.gasOhmMilli = isnan(gas) ? INT32_MIN : (int32_t)(gas * 1000.0f);
+
+  const float hum = enoseSensor.humidityPct();
+  st.humidityPct10 = isnan(hum) ? INT16_MIN : (int16_t)(hum * 10.0f);
+  const float pres = enoseSensor.pressureHpa();
+  st.pressureHpa10 = isnan(pres) ? 0 : (uint16_t)(pres * 10.0f);
+  st.enoseTempC10 = isnan(sensorT) ? INT16_MIN : (int16_t)(sensorT * 10.0f);
+
+  st.motorOn = drumAppliedOn ? 1 : 0;
+  st.motorDir = drumAppliedForward ? 1 : 0;
+  st.motorSpeedSps = (int16_t)drumMotor.commandedSpeed();
 
   const uint32_t clear = colorSensor.clearHz();
   st.colorStatus = (clear < (uint32_t)GEN_COLOR_MIN_HZ ||
@@ -336,18 +411,8 @@ void buildState(LinkState &st, uint32_t now) {
 /* ---- sketch ------------------------------------------------------------- */
 
 void setup() {
-  Serial.begin(SERIAL_BAUD);
-
-  /* The panel needs this MAC for its CONTROLLER_PEER_MAC, so print it before
-     anything that can fail. The controller's own copy of the panel's MAC is
-     HMI_PEER_MAC in CONF.h (or whatever was stored by the pairing handshake). */
-  {
-    uint8_t mac[6] = {0};
-    if (esp_read_mac(mac, ESP_MAC_WIFI_STA) == ESP_OK) {
-      Serial.printf("# controller MAC %02X:%02X:%02X:%02X:%02X:%02X\n", mac[0],
-                    mac[1], mac[2], mac[3], mac[4], mac[5]);
-    }
-  }
+  Serial.begin(SERIAL_BAUD);      // USB service/bench port
+  /* Serial1 (18/19) is the HMI cable; HmiLink::begin() starts it. */
 
   hostLink.begin(Serial, heaterSafety);
   heaterSafety.begin();
@@ -357,9 +422,10 @@ void setup() {
   acousticSensor.begin();
   thermocouple.begin();
   enoseSensor.begin();
+  drumMotor.begin();
 
   if (!hmiLink.begin()) {
-    hostLink.reportFault("ESP_NOW_INIT_FAILED");
+    hostLink.reportFault("HMI_UART_INIT_FAILED");
   }
 
   hostLink.emitBanner();
@@ -374,6 +440,9 @@ void setup() {
 
 void loop() {
   uint32_t now = millis();
+
+  /* 0. STEP pulses: run() must be called continuously while moving. */
+  drumMotor.run();
 
   /* 1. Serial service commands. A recognized command refreshes the serial
         watchdog; anything else leaves it running so noise cannot keep a dead
@@ -459,7 +528,15 @@ void loop() {
   }
   sessionWasLive = live;
 
-  /* 8. Session events (stage, faults, cooling, heater commands) -> HMI SD log. */
+  /* 7b. Drum motor: a live roast owns it; while idle the operator may run it
+        from the panel. Any safety latch stops it immediately. */
+  const bool drumForbidden = heaterSafety.estopLatched() ||
+                             heaterSafety.latchedFaults() != 0;
+  const bool drumWanted = !drumForbidden && (live || drumManualOn);
+  setDrum(drumWanted, live ? true : drumManualForward);
+  drumMotor.run();
+
+  /* 8. Session events (stage, faults, cooling, heater commands) -> HMI log. */
   RoastControl::Event ev;
   while (roast.takeEvent(ev)) {
     hmiLink.sendEvent(ev.type, ev.a, ev.b, ev.value, roast.sessionMs(now), ev.text);
