@@ -46,7 +46,7 @@ bool sendFrame(uint8_t kind, uint8_t flags, uint32_t seq, const void *payload,
 
   const uint16_t total = (uint16_t)(sizeof(hdr) + len);
   for (uint8_t i = 0; i < repeat; i++) {
-    Serial1.write(buf, total);
+    Serial2.write(buf, total);
   }
   return true;
 }
@@ -85,8 +85,8 @@ void handleFrame(const LinkHeader &hdr, const uint8_t *payload, uint32_t now) {
 /* Drain the UART, resynchronising on MAGIC/VERSION after noise or a partial
    frame. A frame is only handed to the UI after the length and CRC pass. */
 void poll() {
-  while (Serial1.available() > 0) {
-    const uint8_t b = (uint8_t)Serial1.read();
+  while (Serial2.available() > 0) {
+    const uint8_t b = (uint8_t)Serial2.read();
 
     if (s_rxLen == 0 && b != LINK_MAGIC) {
       continue;  // idle noise between frames
@@ -149,8 +149,9 @@ void sendBeacon(uint32_t now) {
 /* ---- public API --------------------------------------------------------- */
 
 void linkInit() {
-  /* Serial is the USB-CDC console; Serial1 is UART1 on the header pins. */
-  Serial1.begin(LINK_UART_BAUD, SERIAL_8N1, PIN_HMI_RX, PIN_HMI_TX);
+  /* Serial is the USB-CDC console; Serial2 is the panel's UART2 wired to the
+     Mega's Serial1 (TX1=19 / RX1=18) through a level shifter. */
+  Serial2.begin(LINK_UART_BAUD, SERIAL_8N1, PIN_HMI_RX, PIN_HMI_TX);
   resetParser();
 
   s_seq = 1;
@@ -209,7 +210,7 @@ uint32_t linkLastRxMs() { return s_lastRxMs; }
 
 void linkPortText(char *out, size_t n) {
   if (out == nullptr || n == 0) return;
-  snprintf(out, n, "UART1 %lu 8N1  RX%d/TX%d", (unsigned long)LINK_UART_BAUD,
+  snprintf(out, n, "UART2 %lu 8N1  RX%d/TX%d", (unsigned long)LINK_UART_BAUD,
            PIN_HMI_RX, PIN_HMI_TX);
 }
 

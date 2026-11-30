@@ -1,10 +1,10 @@
 /*
  * ColAromatic — HMI touch panel firmware (PROVISIONAL)
  *
- * ESP32-S3-Touch-LCD-4.3 panel. Renders the operator interface and talks to
- * the Arduino Mega 2560 controller over a cabled UART (Serial1, 115200 8N1).
- * There is no PC in the machine and no network: the panel and the controller
- * are the whole system.
+ * Waveshare ESP32-S3-Touch-LCD-7 panel. Renders the operator interface and
+ * talks to the Arduino Mega 2560 controller over a cabled UART (the panel's
+ * Serial2 / UART2, 115200 8N1). There is no PC in the machine and no network:
+ * the panel and the controller are the whole system.
  *
  *   HMI.ino              this file — setup()/loop() orchestration
  *   serial_link.*        UART transport, framing, beacons (LinkFrames.h)
@@ -27,8 +27,9 @@
  *
  * SETUP
  *   The link is a cable, not a radio: there is no MAC to pair. Wire the
- *   Mega TX1 (18) through a level shifter to this panel's RX (15), the panel
- *   TX (16) to Mega RX1 (19), and GND to GND (docs/04_wiring_and_pinmap.md).
+ *   Mega TX1 (19) through a level shifter to the panel's UART2 RX (GPIO15),
+ *   and the panel's UART2 TX (GPIO16) to the Mega RX1 (18), plus GND to GND
+ *   (docs/04_wiring_and_pinmap.md).
  *   Power both boards and they are paired; DIAGNOSTICS -> RESTART LINK asks the
  *   controller to restart the link if the beacons ever get out of sync.
  *

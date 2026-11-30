@@ -6,7 +6,8 @@
 #include <string.h>
 
 bool HmiLink::begin() {
-  /* Serial1 is fixed to 19 (RX1) / 18 (TX1) on the Mega. */
+  /* Serial1 (UART1) is fixed to TX1=19 / RX1=18 on the Mega; no pin args on
+     AVR. Cross-wires to the panel's UART2 (see PINS.h HMI link block). */
   Serial1.begin(HMI_BAUD);
   resetParser();
   _heard = false;

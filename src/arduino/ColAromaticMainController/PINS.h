@@ -23,7 +23,7 @@
  *   - Hardware I2C is fixed to 20 (SDA) / 21 (SCL).
  *   - External interrupts are only on 2, 3, 18, 19, 20, 21. The TCS3200 OUT
  *     is on 27, so the colour sensor is read with pulseIn(), not an ISR.
- *   - Serial1 is fixed to 19 (RX1) / 18 (TX1). It carries the HMI link.
+ *   - Serial1 is fixed to 18 (RX1) / 19 (TX1). It carries the HMI link.
  *     Serial (USB, pins 0/1) stays the bench/service port.
  *   - Pins 0/1 belong to USB serial: never wire anything to them.
  */
@@ -65,9 +65,11 @@
 #define PIN_TB6600_STEP     5    // PUL+ (STEP) input
 
 /* --- HMI link ---------------------------------------------------------- */
-/* Serial1 is fixed to these pins on the Mega. They are listed for the wiring
- * table only; Serial1.begin() takes no pin arguments on AVR. The Mega is 5 V
- * and the ESP32-S3 panel is 3.3 V: level-shift the Mega TX line (or use a
- * divider) before it reaches the panel RX. */
-#define PIN_HMI_TX          18   // TX1 -> panel RX
-#define PIN_HMI_RX          19   // RX1 <- panel TX
+/* Serial1 is fixed to these pins on the Mega (no pin args on AVR):
+ *   TX1 = 19, RX1 = 18. Cross-wire to the panel's UART2:
+ *     Mega TX1 (19) -> level shifter -> panel RXD2 (GPIO15)
+ *     Mega RX1 (18) <- panel TXD2 (GPIO16)   (3.3 V is enough for the Mega)
+ *     GND common. Do NOT connect the panel's 5 V supply to the Mega's 5 V rail.
+ * Level-shift the Mega TX line (or use a divider) before it reaches the panel RX. */
+#define PIN_HMI_TX          19   // TX1 -> panel RXD2 (15)
+#define PIN_HMI_RX          18   // RX1 <- panel TXD2 (16)

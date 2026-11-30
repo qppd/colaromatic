@@ -2,8 +2,9 @@
  * serial_link.h — UART transport to the ColAromatic machine controller.
  *
  * The controller is an Arduino Mega 2560 and the cable is the pairing: the
- * frame format is the shared LinkFrames.h contract, sent over Serial1 at
- * 115200 8N1. There is no MAC address, no radio and no NVS peer to manage.
+ * frame format is the shared LinkFrames.h contract, sent over the panel's
+ * Serial2 (UART2) at 115200 8N1. There is no MAC address, no radio and no
+ * NVS peer to manage.
  *
  * Framing
  *   A UART delivers bytes, not packets. The receiver searches for
@@ -30,9 +31,9 @@
 
 #include "LinkFrames.h"
 
-/* Panel UART pins. Override in the build if the fitted harness uses other
- * header pins; nothing else in the firmware hard-codes them. GPIO 15/16 are
- * not used by the display, touch or expander configuration. */
+/* Panel UART pins. Serial2 on the ESP32-S3 defaults to RXD2=GPIO15 /
+ * TXD2=GPIO16, which are not used by the display, touch or expander.
+ * Override in the build only if the fitted harness rewires them. */
 #ifndef PIN_HMI_RX
 #define PIN_HMI_RX 15
 #endif
