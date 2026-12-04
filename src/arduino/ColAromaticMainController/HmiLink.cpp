@@ -6,7 +6,25 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Set to 0 once the link is trusted. These lines go to the Mega's USB service
+   port, so they appear interleaved with the HostLink telemetry; a host parser
+   ignores unknown text. */
+#ifndef HMI_LINK_DEBUG
+#define HMI_LINK_DEBUG 1
+#endif
+
+#if HMI_LINK_DEBUG
+#define HMI_LOG(x) do { Serial.print(x); } while (0)
+#define HMI_LOGLN(x) do { Serial.println(x); } while (0)
+#else
+#define HMI_LOG(x) do {} while (0)
+#define HMI_LOGLN(x) do {} while (0)
+#endif
+
 namespace {
+
+uint32_t s_txStates = 0;
+uint32_t s_rxBeacons = 0;
 
 /* Read comma-separated signed integers from a line, skipping the leading tag.
    Returns the number of values parsed. Extra text after maxOut values is left
@@ -33,6 +51,9 @@ bool HmiLink::begin() {
      on AVR. Cross-wires to the panel's UART2 header (see PINS.h). */
   Serial1.begin(HMI_BAUD);
   Serial1.setTimeout(HMI_LINE_TIMEOUT_MS);
+#if HMI_LINK_DEBUG
+  Serial.print(F("[HMI] Serial1 ASCII link up: 115200 8N1, TX1=18 RX1=19\n"));
+#endif
   _heard = false;
   _lastRxMs = millis();
   _lastStateMs = 0;
@@ -61,17 +82,36 @@ void HmiLink::handleLine(const String &line) {
   if (tag == 'B') {
     /* Beacon: any valid beacon is proof of life. Ask for an immediate state
        frame so the panel fills its screen as soon as it starts listening. */
+    s_rxBeacons++;
+#if HMI_LINK_DEBUG
+    if (!_heard || (s_rxBeacons % 20) == 0) {
+      HMI_LOG(F("[HMI] RX beacon #"));
+      HMI_LOGLN(s_rxBeacons);
+    }
+#endif
     _lastRxMs = millis();
     _heard = true;
     _justPaired = true;
     return;
   }
 
-  if (tag != 'C') return;  // only commands change controller state
+  if (tag != 'C') {
+#if HMI_LINK_DEBUG
+    HMI_LOG(F("[HMI] RX unknown line: "));
+    HMI_LOGLN(line);
+#endif
+    return;  // only commands change controller state
+  }
 
   long v[4];
   uint8_t n = 0;
-  if (!readCsvLongs(line, v, 4, n) || n < 4) return;
+  if (!readCsvLongs(line, v, 4, n) || n < 4) {
+#if HMI_LINK_DEBUG
+    HMI_LOG(F("[HMI] RX malformed C: "));
+    HMI_LOGLN(line);
+#endif
+    return;
+  }
 
   _lastRxMs = millis();
   _heard = true;
@@ -91,6 +131,16 @@ void HmiLink::handleLine(const String &line) {
     _lastCmdSeq = seq;
     _lastCmdValid = true;
   }
+#if HMI_LINK_DEBUG
+  HMI_LOG(F("[HMI] RX C seq="));
+  HMI_LOG(seq);
+  HMI_LOG(F(" op="));
+  HMI_LOG((unsigned)cmd.opcode);
+  HMI_LOG(F(" a="));
+  HMI_LOG((unsigned)cmd.a);
+  HMI_LOG(F(" b="));
+  HMI_LOGLN((int)cmd.b);
+#endif
 }
 
 bool HmiLink::takeCommand(Command &out) {
@@ -210,6 +260,17 @@ void HmiLink::service(uint32_t nowMs, const LinkState &state) {
     _justPaired = false;
     _lastStateMs = nowMs;
     sendStateLine(state);
+    s_txStates++;
+#if HMI_LINK_DEBUG
+    if ((s_txStates % 4) == 1) {
+      HMI_LOG(F("[HMI] TX S #"));
+      HMI_LOG(s_txStates);
+      HMI_LOG(F(" uptime="));
+      HMI_LOG((unsigned long)state.uptimeMs);
+      HMI_LOG(F(" tempC10="));
+      HMI_LOGLN(state.tempC10);
+    }
+#endif
   }
 
   resendAckIfNeeded();

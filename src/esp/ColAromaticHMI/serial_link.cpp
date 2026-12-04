@@ -8,11 +8,29 @@
 
 namespace {
 
+/* Set to 0 once the link is trusted. Debug output goes to the USB CDC console
+   only; it is suppressed entirely when USB CDC On Boot is off, because then
+   Serial is UART0 on the same GPIO43/44 as the panel link. */
+#ifndef HMI_LINK_DEBUG
+#define HMI_LINK_DEBUG 1
+#endif
+
+#if HMI_LINK_DEBUG && (!defined(ARDUINO_USB_CDC_ON_BOOT) || (ARDUINO_USB_CDC_ON_BOOT != 0))
+#define LINK_LOG(...) do { if (Serial) Serial.printf(__VA_ARGS__); } while (0)
+#else
+#define LINK_LOG(...) do {} while (0)
+#endif
+
 uint32_t s_seq = 1;
 uint32_t s_lastRxMs = 0;       // 0 = nothing heard since boot
 bool s_heard = false;
 uint32_t s_lastBeaconMs = 0;
 bool s_forceBeacon = false;
+uint32_t s_rxLines = 0;
+uint32_t s_rxBytes = 0;
+uint32_t s_stateLines = 0;
+uint32_t s_badLines = 0;
+uint32_t s_lastStatsMs = 0;
 
 /* Split "TAG,n,n,...,text" into signed integers and an optional text tail.
    The tag is skipped; text starts after the last parsed number. */
@@ -127,15 +145,22 @@ bool handleLine(const String &line, uint32_t now) {
 }
 
 /* Drain the UART, one newline-terminated line at a time. */
-void poll() {
+void poll(uint32_t now) {
   while (HMI_UART.available() > 0) {
     String line = HMI_UART.readStringUntil('\n');
     line.trim();
     if (line.length() == 0) continue;
-    const uint32_t now = millis();
+    s_rxLines++;
+    s_rxBytes += line.length() + 1;
+    LINK_LOG("[LINK] RX %u: %.80s%s\n", (unsigned)line.length(), line.c_str(),
+             line.length() > 80 ? "..." : "");
     if (handleLine(line, now)) {
       s_lastRxMs = now;
       s_heard = true;
+      if (line[0] == 'S') s_stateLines++;
+    } else {
+      s_badLines++;
+      LINK_LOG("[LINK] dropped line tag=%c\n", line.length() ? line[0] : '?');
     }
   }
 }
@@ -164,15 +189,21 @@ void linkInit() {
   s_heard = false;
   s_lastBeaconMs = 0;  // beacon on the first update pass
   s_forceBeacon = true;
+  s_rxLines = 0;
+  s_rxBytes = 0;
+  s_stateLines = 0;
+  s_badLines = 0;
+  s_lastStatsMs = 0;
   hmiSetConnected(false);
 
   char port[40];
   linkPortText(port, sizeof(port));
   Serial.printf("[HMI] controller link: %s\n", port);
+  LINK_LOG("[LINK] waiting for controller S lines...\n");
 }
 
 void linkUpdate(uint32_t nowMs) {
-  poll();
+  poll(nowMs);
 
   if (s_forceBeacon || s_lastBeaconMs == 0 ||
       (nowMs - s_lastBeaconMs) >= LINK_BEACON_PERIOD_MS) {
@@ -183,7 +214,17 @@ void linkUpdate(uint32_t nowMs) {
   /* The controller drops heater authority on its own after LINK_TIMEOUT_MS of
      silence; the UI must stop pretending the numbers are live at the same
      moment. */
-  hmiSetConnected(s_heard && (nowMs - s_lastRxMs) < LINK_TIMEOUT_MS);
+  const bool connected = s_heard && (nowMs - s_lastRxMs) < LINK_TIMEOUT_MS;
+  hmiSetConnected(connected);
+
+  if (s_lastStatsMs == 0 || (nowMs - s_lastStatsMs) >= 2000UL) {
+    s_lastStatsMs = nowMs;
+    const uint32_t age = s_heard ? (nowMs - s_lastRxMs) : 0;
+    LINK_LOG("[LINK] lines=%lu bytes=%lu state=%lu bad=%lu heard=%d age=%lums connected=%d\n",
+             (unsigned long)s_rxLines, (unsigned long)s_rxBytes,
+             (unsigned long)s_stateLines, (unsigned long)s_badLines,
+             s_heard ? 1 : 0, (unsigned long)age, connected ? 1 : 0);
+  }
 }
 
 bool linkSendCmd(uint8_t opcode, uint8_t a, int16_t b) {
@@ -194,6 +235,7 @@ bool linkSendCmd(uint8_t opcode, uint8_t a, int16_t b) {
   char line[40];
   snprintf(line, sizeof(line), "C,%lu,%u,%u,%d", (unsigned long)s_seq++,
            (unsigned)opcode, (unsigned)a, (int)b);
+  LINK_LOG("[LINK] TX %s\n", line);
   for (uint8_t i = 0; i < LINK_CMD_REPEATS; i++) {
     HMI_UART.println(line);
   }
@@ -214,6 +256,9 @@ void linkOpenPairing(uint32_t nowMs) {
 bool linkPaired() { return s_heard; }
 bool linkConfigured() { return true; }
 uint32_t linkLastRxMs() { return s_lastRxMs; }
+uint32_t linkRxLines() { return s_rxLines; }
+uint32_t linkRxBytes() { return s_rxBytes; }
+uint32_t linkBadLines() { return s_badLines; }
 
 void linkPortText(char *out, size_t n) {
   if (out == nullptr || n == 0) return;

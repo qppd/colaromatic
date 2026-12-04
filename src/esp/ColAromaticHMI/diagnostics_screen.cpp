@@ -27,6 +27,7 @@ static lv_obj_t *linkValue = NULL;
 static lv_obj_t *transportValue = NULL;
 static lv_obj_t *pairedValue = NULL;
 static lv_obj_t *ageValue = NULL;
+static lv_obj_t *rxValue = NULL;
 static lv_obj_t *tempValue = NULL;
 static lv_obj_t *colorValue = NULL;
 static lv_obj_t *gasValue = NULL;
@@ -130,6 +131,8 @@ lv_obj_t *createDiagnosticsScreen() {
   lv_obj_t *leftCard = createCard(content, 370, 400);
   lv_obj_set_flex_flow(leftCard, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(leftCard, 2, 0);
+  lv_obj_set_scrollbar_mode(leftCard, LV_SCROLLBAR_MODE_AUTO);
+  lv_obj_set_scroll_dir(leftCard, LV_DIR_VER);
 
   createSectionTitle(leftCard, "LINK");
   /* Link status row with a dot: built explicitly so the dot can be recoloured
@@ -155,6 +158,7 @@ lv_obj_t *createDiagnosticsScreen() {
   transportValue = createInfoRow(leftCard, "Transport", portText);
   pairedValue = createInfoRow(leftCard, "Hearing controller", "no");
   ageValue = createInfoRow(leftCard, "Last frame", "never");
+  rxValue = createInfoRow(leftCard, "UART RX lines/bytes", "0 / 0");
 
   createDivider(leftCard);
   createSectionTitle(leftCard, "INPUTS");
@@ -284,6 +288,14 @@ void updateDiagnosticsScreen() {
       }
       setValueColor(ageValue, connected ? COLOR_TEXT_PRIMARY : COLOR_DANGER);
     }
+  }
+  if (lv_obj_is_valid(rxValue)) {
+    lv_label_set_text_fmt(rxValue, "%lu / %lu (bad %lu)",
+                          (unsigned long)linkRxLines(),
+                          (unsigned long)linkRxBytes(),
+                          (unsigned long)linkBadLines());
+    setValueColor(rxValue,
+                  linkRxLines() ? COLOR_TEXT_PRIMARY : COLOR_DANGER);
   }
 
   /* ---- inputs ---- */

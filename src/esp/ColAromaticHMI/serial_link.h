@@ -108,6 +108,12 @@ bool linkPaired();
 bool linkConfigured();          // point-to-point link is always "configured"
 uint32_t linkLastRxMs();
 
+/* Raw line counters for the diagnostics screen: they distinguish "no bytes at
+ * all" (wiring / UART settings) from "bytes but nothing parsed" (protocol). */
+uint32_t linkRxLines();
+uint32_t linkRxBytes();
+uint32_t linkBadLines();
+
 /* Human-readable transport description for the diagnostics/boot screens. */
 void linkPortText(char *out, size_t n);
 
