@@ -23,7 +23,7 @@
  *   - Hardware I2C is fixed to 20 (SDA) / 21 (SCL).
  *   - External interrupts are only on 2, 3, 18, 19, 20, 21. The TCS3200 OUT
  *     is on 27, so the colour sensor is read with pulseIn(), not an ISR.
- *   - Serial1 is fixed to 18 (RX1) / 19 (TX1). It carries the HMI link.
+ *   - Serial1 is fixed to 18 (TX1) / 19 (RX1). It carries the HMI link.
  *     Serial (USB, pins 0/1) stays the bench/service port.
  *   - Pins 0/1 belong to USB serial: never wire anything to them.
  */
@@ -65,11 +65,14 @@
 #define PIN_TB6600_STEP     5    // PUL+ (STEP) input
 
 /* --- HMI link ---------------------------------------------------------- */
-/* Serial1 is fixed to these pins on the Mega (no pin args on AVR):
- *   TX1 = 19, RX1 = 18. Cross-wire to the panel's UART2:
- *     Mega TX1 (19) -> level shifter -> panel UART2 RX (GPIO44)
- *     Mega RX1 (18) <- panel UART2 TX (GPIO43)   (3.3 V is enough for the Mega)
+/* Serial1 is fixed to these pins on the Mega 2560 (no pin args on AVR):
+ *   TX1 = 18, RX1 = 19. Cross-wire to the panel's UART2 header:
+ *     Mega TX1 (18) -> level shifter/divider -> panel UART2 RX (GPIO44)
+ *     Mega RX1 (19) <- panel UART2 TX (GPIO43)  (3.3 V is enough for the Mega)
  *     GND common. Do NOT connect the panel's 5 V supply to the Mega's 5 V rail.
- * Level-shift the Mega TX line (or use a divider) before it reaches the panel RX. */
-#define PIN_HMI_TX          19   // TX1 -> panel UART2 RX (44)
-#define PIN_HMI_RX          18   // RX1 <- panel UART2 TX (43)
+ * Level-shift the Mega TX line (or use a divider) before it reaches the panel RX.
+ * On the Waveshare 7" the header is driven by the ESP32-S3 UART2 peripheral on
+ * GPIO43/44 (as in reference/sample/uart_link_test_*); set its UART selector
+ * switch to UART2 or the header is routed to the CH343 USB port. */
+#define PIN_HMI_TX          18   // TX1 -> panel UART2 RX (GPIO44)
+#define PIN_HMI_RX          19   // RX1 <- panel UART2 TX (GPIO43)

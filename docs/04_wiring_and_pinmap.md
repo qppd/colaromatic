@@ -128,3 +128,31 @@ Confirm the actual element and SSR count before wiring.
    the chamber temperature response.
 7. Record every step in `docs/09_test_plan.md` §C with photos and instrument
    readings.
+
+## 6. HMI UART link (Mega 2560 ↔ Waveshare ESP32-S3-Touch-LCD-7)
+
+The controller is the **Mega 2560**; the table in §1 above describes the old
+ESP32 controller and is kept only as historical context.
+
+| Mega 2560 | Direction | Panel (7″ 800×480) |
+|---|---|---|
+| **TX1 = GPIO 18** | → level shifter/divider → | UART2 header RX = **GPIO44** |
+| **RX1 = GPIO 19** | ← | UART2 header TX = **GPIO43** |
+| GND | common | GND |
+
+* The Waveshare "UART2" header sits on **GPIO43 (TX) / GPIO44 (RX)**, which are
+  also the ESP32-S3's default UART0 pins. The ESP32-S3 GPIO matrix lets the
+  **UART2** peripheral drive them, and that is what the working reference sample
+  does (`Serial2.begin(115200, SERIAL_8N1, 44, 43)` in
+  `reference/sample/uart_link_test_hmi`). The panel firmware uses the same
+  `Serial2` configuration. Set the board's UART selector switch to the **UART2**
+  position; do **not** use `Serial0`/UART0 for the link.
+* On the Mega 2560, `Serial1` is **TX1 = 18 / RX1 = 19**. Wiring it the other
+  way (19 as TX, 18 as RX) connects output to output and input to input, and
+  no telemetry is received.
+* The link is ASCII, one newline-terminated record per line, 115200 8N1:
+  `S` telemetry and `A`/`V` replies from the Mega; `B` beacon and `C` command
+  from the panel. Each side reads with `readStringUntil('\n')`.
+* In Arduino IDE, select **Tools → USB CDC On Boot → Enabled** for the panel.
+  Otherwise `Serial` becomes UART0 on GPIO43/44 and its log output collides
+  with the UART2 panel link on the same pins.

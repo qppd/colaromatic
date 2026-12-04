@@ -3,101 +3,93 @@
 #include "CONF.h"
 #include "PINS.h"
 
+#include <stdlib.h>
 #include <string.h>
 
+namespace {
+
+/* Read comma-separated signed integers from a line, skipping the leading tag.
+   Returns the number of values parsed. Extra text after maxOut values is left
+   untouched (the caller does not need it for commands/beacons). */
+bool readCsvLongs(const String &line, long *out, uint8_t maxOut, uint8_t &count) {
+  count = 0;
+  const char *p = line.c_str();
+  while (*p != '\0' && *p != ',') p++;  // skip the tag
+  while (*p == ',' && count < maxOut) {
+    p++;
+    char *end = nullptr;
+    const long v = strtol(p, &end, 10);
+    if (end == p) break;  // not a number: stop, do not trust the rest
+    out[count++] = v;
+    p = end;
+  }
+  return count > 0;
+}
+
+}  // namespace
+
 bool HmiLink::begin() {
-  /* Serial1 (UART1) is fixed to TX1=19 / RX1=18 on the Mega; no pin args on
-     AVR. Cross-wires to the panel's UART2 (see PINS.h HMI link block). */
+  /* Serial1 (UART1) is fixed to TX1 = 18 / RX1 = 19 on the Mega; no pin args
+     on AVR. Cross-wires to the panel's UART2 header (see PINS.h). */
   Serial1.begin(HMI_BAUD);
-  resetParser();
+  Serial1.setTimeout(HMI_LINE_TIMEOUT_MS);
   _heard = false;
   _lastRxMs = millis();
+  _lastStateMs = 0;
   _lastCmdValid = false;
   _cmdPending = false;
+  _reAck = false;
+  _justPaired = false;
   return true;
 }
 
 // ---- receive path --------------------------------------------------------
 
-void HmiLink::resetParser() {
-  _rxLen = 0;
-  _rxExpected = 0;
-}
-
 void HmiLink::poll() {
   while (Serial1.available() > 0) {
-    const uint8_t b = (uint8_t)Serial1.read();
-
-    if (_rxLen == 0 && b != LINK_MAGIC) {
-      continue;  // idle noise between frames
-    }
-    if (_rxLen >= sizeof(_rx)) {
-      resetParser();
-    }
-
-    _rx[_rxLen++] = b;
-
-    if (_rxLen == 2 && _rx[1] != LINK_VERSION) {
-      /* Not a frame: restart, but keep this byte if it is itself a magic. */
-      resetParser();
-      if (b == LINK_MAGIC) {
-        _rx[0] = b;
-        _rxLen = 1;
-      }
-      continue;
-    }
-
-    if (!_rxExpected && _rxLen == sizeof(LinkHeader)) {
-      LinkHeader hdr;
-      memcpy(&hdr, _rx, sizeof(hdr));
-      if (hdr.payloadLen > LINK_MAX_PAYLOAD) {
-        resetParser();
-        continue;
-      }
-      _rxExpected = (uint16_t)(sizeof(LinkHeader) + hdr.payloadLen);
-    }
-
-    if (_rxExpected && _rxLen >= _rxExpected) {
-      LinkHeader hdr;
-      memcpy(&hdr, _rx, sizeof(hdr));
-      if (hdr.magic == LINK_MAGIC && hdr.version == LINK_VERSION &&
-          hdr.payloadLen == (uint16_t)(_rxExpected - sizeof(LinkHeader)) &&
-          linkFrameCrc(&hdr, _rx + sizeof(LinkHeader), hdr.payloadLen) == hdr.crc) {
-        _lastRxMs = millis();
-        _heard = true;
-        handleFrame(hdr, _rx + sizeof(LinkHeader));
-      }
-      resetParser();
-    }
+    String line = Serial1.readStringUntil('\n');
+    line.trim();
+    if (line.length() == 0) continue;  // idle CR/LF between frames
+    handleLine(line);
   }
 }
 
-void HmiLink::handleFrame(const LinkHeader &hdr, const uint8_t *payload) {
-  switch (hdr.kind) {
-    case LINK_BEACON:
-      /* Any valid frame is proof of life; the beacon carries no state. Ask
-         for an immediate state frame so the panel fills its screen at once. */
-      _justPaired = true;
-      return;
+void HmiLink::handleLine(const String &line) {
+  if (line.length() == 0) return;
+  const char tag = line[0];
 
-    case LINK_CMD: {
-      if (hdr.payloadLen < sizeof(LinkCmd)) return;
-      LinkCmd cmd;
-      memcpy(&cmd, payload, sizeof(cmd));
-      if (_lastCmdValid && hdr.seq == _lastCmdSeq) {
-        _reAck = true;  // duplicate of an applied command: re-ACK only
-      } else {
-        _cmd = cmd;
-        _cmdSeq = hdr.seq;
-        _cmdPending = true;
-        _lastCmdSeq = hdr.seq;
-        _lastCmdValid = true;
-      }
-      return;
-    }
+  if (tag == 'B') {
+    /* Beacon: any valid beacon is proof of life. Ask for an immediate state
+       frame so the panel fills its screen as soon as it starts listening. */
+    _lastRxMs = millis();
+    _heard = true;
+    _justPaired = true;
+    return;
+  }
 
-    default:
-      return;  // state/ack/event are controller-bound
+  if (tag != 'C') return;  // only commands change controller state
+
+  long v[4];
+  uint8_t n = 0;
+  if (!readCsvLongs(line, v, 4, n) || n < 4) return;
+
+  _lastRxMs = millis();
+  _heard = true;
+
+  LinkCmd cmd;
+  cmd.opcode = (uint8_t)v[1];
+  cmd.a = (uint8_t)v[2];
+  cmd.b = (int16_t)v[3];
+  const uint32_t seq = (uint32_t)v[0];
+
+  if (_lastCmdValid && seq == _lastCmdSeq) {
+    _reAck = true;  // duplicate of an applied command: re-ACK only
+  } else {
+    _cmd = cmd;
+    _cmdSeq = seq;
+    _cmdPending = true;
+    _lastCmdSeq = seq;
+    _lastCmdValid = true;
   }
 }
 
@@ -113,48 +105,111 @@ bool HmiLink::takeCommand(Command &out) {
 void HmiLink::resendAckIfNeeded() {
   if (!_reAck) return;
   _reAck = false;
-  if (_lastCmdValid) {
-    sendFrame(LINK_ACK, 0, _seq++, &_lastAck, sizeof(_lastAck), 1);
-  }
+  if (!_lastCmdValid) return;
+
+  Serial1.print(F("A,"));
+  Serial1.print((unsigned long)_lastAck.cmdSeq);
+  Serial1.print(',');
+  Serial1.print(_lastAck.faults);
+  Serial1.print(',');
+  Serial1.print(_lastAck.result);
+  Serial1.print(',');
+  Serial1.print(_lastAck.opcode);
+  Serial1.print(',');
+  sendText(_lastAck.text);
+  Serial1.println();
 }
 
 // ---- send path -----------------------------------------------------------
 
-bool HmiLink::sendFrame(uint8_t kind, uint8_t flags, uint32_t seq,
-                        const void *payload, uint16_t len, uint8_t repeat) {
-  if (len > LINK_MAX_PAYLOAD) return false;
-
-  uint8_t buf[sizeof(LinkHeader) + LINK_MAX_PAYLOAD];
-  LinkHeader hdr;
-  hdr.magic = LINK_MAGIC;
-  hdr.version = LINK_VERSION;
-  hdr.kind = kind;
-  hdr.flags = flags;
-  hdr.seq = seq;
-  hdr.payloadLen = len;
-  hdr.crc = 0;
-  hdr.crc = linkFrameCrc(&hdr, (const uint8_t *)payload, len);
-
-  memcpy(buf, &hdr, sizeof(hdr));
-  if (len > 0 && payload != nullptr) {
-    memcpy(buf + sizeof(hdr), payload, len);
+/* Print a C string on one line: CR/LF become spaces so a text field can never
+   split the record. */
+void HmiLink::sendText(const char *text) {
+  if (text == nullptr) return;
+  for (const char *p = text; *p != '\0'; p++) {
+    Serial1.write((*p == '\r' || *p == '\n') ? ' ' : *p);
   }
+}
 
-  const uint16_t total = (uint16_t)(sizeof(hdr) + len);
-  for (uint8_t i = 0; i < repeat; i++) {
-    Serial1.write(buf, total);
-  }
-  return true;
+void HmiLink::sendStateLine(const LinkState &st) {
+  /* Field order is the wire contract shared with serial_link.cpp. Keep it in
+     step with the parser on the panel: 32 integers, no text field. */
+  Serial1.print(F("S,"));
+  Serial1.print((unsigned long)st.uptimeMs);
+  Serial1.print(',');
+  Serial1.print((unsigned long)st.sessionMs);
+  Serial1.print(',');
+  Serial1.print(st.tempC10);
+  Serial1.print(',');
+  Serial1.print(st.rorCpm10);
+  Serial1.print(',');
+  Serial1.print(st.setpointC10);
+  Serial1.print(',');
+  Serial1.print(st.tempQuality);
+  Serial1.print(',');
+  Serial1.print(st.roastState);
+  Serial1.print(',');
+  Serial1.print(st.mode);
+  Serial1.print(',');
+  Serial1.print(st.stage);
+  Serial1.print(',');
+  Serial1.print(st.stageMethod);
+  Serial1.print(',');
+  Serial1.print(st.stageConfirmed);
+  Serial1.print(',');
+  Serial1.print(st.dutyCmd);
+  Serial1.print(',');
+  Serial1.print(st.dutyApp);
+  Serial1.print(',');
+  Serial1.print(st.fanPct);
+  Serial1.print(',');
+  Serial1.print(st.relayOn);
+  Serial1.print(',');
+  Serial1.print(st.profileIdx);
+  Serial1.print(',');
+  Serial1.print(st.endpointPending);
+  Serial1.print(',');
+  Serial1.print(st.faultsActive);
+  Serial1.print(',');
+  Serial1.print(st.faultsLatched);
+  Serial1.print(',');
+  Serial1.print((unsigned long)st.clearHz);
+  Serial1.print(',');
+  Serial1.print((long)st.gasOhmMilli);
+  Serial1.print(',');
+  Serial1.print(st.colorStatus);
+  Serial1.print(',');
+  Serial1.print(st.roastScore);
+  Serial1.print(',');
+  Serial1.print(st.motorOn);
+  Serial1.print(',');
+  Serial1.print(st.motorDir);
+  Serial1.print(',');
+  Serial1.print((unsigned long)st.redHz);
+  Serial1.print(',');
+  Serial1.print((unsigned long)st.greenHz);
+  Serial1.print(',');
+  Serial1.print((unsigned long)st.blueHz);
+  Serial1.print(',');
+  Serial1.print(st.humidityPct10);
+  Serial1.print(',');
+  Serial1.print(st.pressureHpa10);
+  Serial1.print(',');
+  Serial1.print(st.enoseTempC10);
+  Serial1.print(',');
+  Serial1.println(st.motorSpeedSps);
 }
 
 void HmiLink::service(uint32_t nowMs, const LinkState &state) {
   poll();
 
-  if (_heard &&
-      (_justPaired || (nowMs - _lastStateMs) >= LINK_STATE_PERIOD_MS)) {
+  /* Send telemetry even before a beacon is heard: the panel then fills its
+     screen as soon as it starts listening, and a one-way wiring fault is
+     visible instead of silent. Heater authority still needs a live beacon. */
+  if (_justPaired || (nowMs - _lastStateMs) >= LINK_STATE_PERIOD_MS) {
     _justPaired = false;
     _lastStateMs = nowMs;
-    sendFrame(LINK_STATE, 0, _seq++, &state, sizeof(state), 1);
+    sendStateLine(state);
   }
 
   resendAckIfNeeded();
@@ -180,9 +235,18 @@ void HmiLink::sendAck(uint32_t cmdSeq, uint8_t result, uint8_t opcode,
   if (text != nullptr) {
     strncpy(_lastAck.text, text, sizeof(_lastAck.text) - 1);
   }
-  /* The UART is reliable enough that one copy is enough; repeating would
-     double the command traffic on a 115200 link. */
-  sendFrame(LINK_ACK, 0, _seq++, &_lastAck, sizeof(_lastAck), 1);
+
+  Serial1.print(F("A,"));
+  Serial1.print((unsigned long)_lastAck.cmdSeq);
+  Serial1.print(',');
+  Serial1.print(_lastAck.faults);
+  Serial1.print(',');
+  Serial1.print(_lastAck.result);
+  Serial1.print(',');
+  Serial1.print(_lastAck.opcode);
+  Serial1.print(',');
+  sendText(_lastAck.text);
+  Serial1.println();
 }
 
 void HmiLink::sendEvent(uint8_t type, uint8_t a, uint8_t b, uint16_t value,
@@ -197,5 +261,18 @@ void HmiLink::sendEvent(uint8_t type, uint8_t a, uint8_t b, uint16_t value,
   if (text != nullptr) {
     strncpy(ev.text, text, sizeof(ev.text) - 1);
   }
-  sendFrame(LINK_EVENT, 0, _seq++, &ev, sizeof(ev), 1);
+
+  Serial1.print(F("V,"));
+  Serial1.print((unsigned long)ev.sessionMs);
+  Serial1.print(',');
+  Serial1.print(ev.value);
+  Serial1.print(',');
+  Serial1.print(ev.type);
+  Serial1.print(',');
+  Serial1.print(ev.a);
+  Serial1.print(',');
+  Serial1.print(ev.b);
+  Serial1.print(',');
+  sendText(ev.text);
+  Serial1.println();
 }

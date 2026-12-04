@@ -131,43 +131,54 @@ line noise cannot keep a dead host looking alive.
 
 ## 7. HMI panel firmware
 
-The operator panel is a second sketch, `src/esp/HMI/`, for the
-ESP32-S3-Touch-LCD-4.3 (LVGL 8 over the Espressif `esp_panel` board stack). It
-was written from the reference sketch in `reference/MultiDryerHMI/` and shares
-none of its drying logic: it is a thin client for `LinkFrames.h`.
+The operator panel is a second sketch, `src/esp/ColAromaticHMI/`, for the
+**Waveshare ESP32-S3-Touch-LCD-7** (7" 800×480 capacitive, LVGL 8 over the
+Espressif `esp_panel` board stack). It was written from the reference sketch in
+`reference/MultiDryerHMI/` and shares none of its drying logic: it is a thin
+client for `LinkFrames.h`, connected to the controller by a plain ASCII UART.
 
 | File | Contents |
 |---|---|
-| `HMI.ino` | `setup()`/`loop()`: radio, display, LVGL, one UI timer |
-| `esp_now_link.h/.cpp` | ESP-NOW transport, beacons, pairing, command wrappers |
+| `ColAromaticHMI.ino` | `setup()`/`loop()`: display, LVGL, one UI timer |
+| `serial_link.h/.cpp` | UART transport, beacons, command wrappers (ASCII lines) |
 | `hmi_data.h/.cpp` | locked copy of the controller telemetry, event log, text tables |
 | `screen_manager.h/.cpp` | screen lifecycle (screens are deleted when left) |
-| `boot_screen.*` | splash with both MACs and the link state |
+| `boot_screen.*` | splash with the UART port and the link state |
 | `dashboard_screen.*` | gauge, RoR, duty, stage, session timer, one-tap actions |
 | `control_screen.*` | profile, mode, setpoint, manual duty, fan, stage confirm |
 | `analytics_screen.*` | temperature/target, RoR, colour and gas curves |
-| `diagnostics_screen.*` | link, inputs, faults, events, re-pair, fault reset |
+| `diagnostics_screen.*` | link, inputs, faults, events, motor test, fault reset |
 | `alert_popup.*` | trips, refusals, endpoint, completion |
 | `ui_theme.h`, `ui_styles.*` | geometry, palette, fonts, shared widgets |
-| `LinkFrames.h` | copy of the controller's frame contract — must stay identical |
+| `LinkFrames.h` | copy of the controller's contract — must stay identical |
 | `GenProfiles.h` | copy of the generated profile table, for display only |
 | `lvgl_v8_port.*`, `esp_panel_board_custom_conf.h` | board support, taken verbatim from the reference sketch |
 
-### Address the two boards by MAC
+### Wiring the two boards
 
-1. Flash the controller. Its log prints
-   `# controller MAC 24:6F:28:xx:xx:xx`.
-2. Paste that into `CONTROLLER_PEER_MAC` in `src/esp/HMI/esp_now_link.h`.
-3. Flash the panel. The boot screen and the log print its station MAC
-   (`[HMI] MAC (station): ...`).
-4. Paste that into `HMI_PEER_MAC` in `src/esp/ColAromatic/CONF.h` and reflash
-   the controller.
+| Mega 2560 | Direction | Panel (Waveshare 7") |
+|---|---|---|
+| TX1 = **GPIO 18** | → level shifter/divider → | UART2 RX = **GPIO44** |
+| RX1 = **GPIO 19** | ← | UART2 TX = **GPIO43** |
+| GND | common | GND |
 
-Both constants may be left all-zero: the panel then beacons on the broadcast
-address with `LINK_FLAG_PAIR`, the controller adopts the first panel that
-beacons, both sides store the peer in NVS, and `DIAGNOSTICS → RE-PAIR` re-runs
-that handshake. The MAC constants simply skip the handshake. Both firmwares
-must use the same `LINK_WIFI_CHANNEL` (`LinkFrames.h`).
+The Waveshare "UART2" header sits on GPIO43/44, which are also the ESP32-S3's
+default UART0 pins. The GPIO matrix lets the **UART2** peripheral drive them,
+which is exactly what the working reference sample does
+(`Serial2.begin(..., 44, 43)`), and the panel firmware uses `Serial2` too. Set
+the board's UART selector switch to the **UART2** position, and in Arduino IDE
+select **Tools → USB CDC On Boot → Enabled** so `Serial` uses the native USB
+port instead of UART0 on the same GPIO43/44. The controller uses `Serial1` and
+the same `readStringUntil('\n')` line parser. Do not use `Serial0`/UART0 for
+the panel link.
+
+### Pairing and restart
+
+There is no MAC address and no radio: the cable is the pairing. Power the
+controller first, then the panel; the panel sends a `B` beacon every 500 ms and
+the controller answers with `S` telemetry lines. `DIAGNOSTICS → RESTART LINK`
+sends `C,<seq>,14,90,0` (`OP_PAIR`) and a fresh beacon, which clears the
+controller's duplicate-command history and makes it publish state immediately.
 
 The panel is not in the control path: stopping its beacons makes the
 controller drop heater authority after `LINK_TIMEOUT_MS` (5 s), which is
@@ -185,8 +196,7 @@ deliberate.
 
 This sketch has never been compiled or flashed either (no toolchain on the
 build machine used for this change). `esp_panel_board_custom_conf.h` is the
-reference project's **Waveshare ESP32-S3-Touch-LCD-7 (800×480)** configuration;
-if the fitted panel is the 4.3" model, that file must be replaced with its
-panel/touch/bus configuration, and the 800×480 layout in `ui_theme.h` may need
-adjusting. The panel has no SD-card writer: controller events are shown on the
-diagnostics screen and are not recorded.
+reference project's **Waveshare ESP32-S3-Touch-LCD-7 (800×480)** configuration,
+which matches the 7" panel named in this project. The panel has no SD-card
+writer: controller events are shown on the diagnostics screen and are not
+recorded.

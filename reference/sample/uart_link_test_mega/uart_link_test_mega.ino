@@ -1,8 +1,8 @@
 /*
  * uart_link_test_mega — Arduino Mega 2560 side of the ColAromatic UART link test
  * ---------------------------------------------------------------------------
- * Wires:  Mega TX1 (19) → level shifter → HMI RX (GPIO15)
- *         Mega RX1 (18) ← HMI TX (GPIO16)
+ * Wires:  Mega TX1 (18) → level shifter → HMI RX (GPIO44)
+ *         Mega RX1 (19) ← HMI TX (GPIO43)
  *         GND common
  *
  * What it does

@@ -154,12 +154,12 @@ duty request through `RoastControl::setDuty`.
 
 ## 6. The two links
 
-| | ESP-NOW (panel) | USB serial (bench) |
+| | UART (panel) | USB serial (bench) |
 |---|---|---|
-| Files | `HmiLink.*`, `LinkFrames.h`, `src/esp/HMI/esp_now_link.*` | `HostLink.*`, docs/05 |
+| Files | `HmiLink.*`, `LinkFrames.h`, `src/esp/ColAromaticHMI/serial_link.*` | `HostLink.*`, docs/05 |
 | Purpose | normal operator path | service, calibration, debugging without a panel |
-| Framing | binary, magic + version + length + CRC16 + sequence | ASCII lines |
-| Addressing | MAC to MAC, peer in NVS, pairing handshake | port |
+| Framing | ASCII lines, comma-separated fields, `\n` terminated | ASCII lines |
+| Addressing | point-to-point cable (Mega Serial1 ↔ panel UART2, GPIO43/44) | port |
 | Watchdog | 5 s → `TRIP_HMI_LINK_LOST` | 3 s → `TRIP_HOST_TIMEOUT` |
 | Authority | commands + state/events | commands only when no session is live |
 

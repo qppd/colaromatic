@@ -32,9 +32,13 @@
    which stalls every interlock evaluation while a partial line is in flight. */
 #define SERIAL_TIMEOUT_MS       50
 
-/* HMI link on Serial1 (Mega pins 18/19). The frame contract lives in
-   LinkFrames.h and is shared verbatim with the ESP32-S3 panel. */
+/* HMI link on Serial1 (Mega TX1 = 18 / RX1 = 19). The ASCII line contract
+   lives in LinkFrames.h and is shared verbatim with the ESP32-S3 panel. */
 #define HMI_BAUD                115200
+/* readStringUntil('\n') on the panel link would otherwise inherit the 1000 ms
+   Arduino default and stall the interlock loop on a partial line. Commands are
+   short (~24 bytes), so 30 ms is already generous at 115200 baud. */
+#define HMI_LINE_TIMEOUT_MS     30
 
 /* --- Cadences (firmware-only; process timings live in GenConfig.h) ------ */
 #define REPORT_PERIOD_MS        1000   // T/C/E/H frame cadence

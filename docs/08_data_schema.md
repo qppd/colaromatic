@@ -14,49 +14,47 @@ write them.
 | Research summary (REQ-LOG-005) | `NOT-IMPLEMENTED` |
 | Event log | exists, but only as a **volatile ring buffer** on the panel (`hmi_data.*`) |
 
-All field names below are the C identifiers in `src/esp/ColAromatic/LinkFrames.h`
-(the panel carries an identical copy in `src/esp/HMI/LinkFrames.h`).
+All field names below are the C identifiers in
+`src/arduino/ColAromaticMainController/LinkFrames.h` (the panel carries an
+identical copy in `src/esp/ColAromaticHMI/LinkFrames.h`). The structs describe
+the **in-memory snapshot**; they are no longer memcpy'd onto the wire.
 
-## 1. Conventions used by every frame
+## 1. Wire conventions (both directions)
 
 | Convention | Value | Why |
 |---|---|---|
-| Byte order | little endian | both boards are Xtensa/ESP32 |
-| Struct packing | `__attribute__((packed))` | the layout is the wire format |
-| Fixed point | temperatures and RoR ×10 as `int16_t`; gas resistance ×1000 as `int32_t` | integer frames, no float on the wire |
-| "Unavailable" sentinel | `INT16_MIN` / `INT32_MIN` | never confusable with a reading |
-| Text fields | `char[]`, NUL-padded, not necessarily NUL-terminated if full | fixed-size, no dynamic allocation |
-| "No value" for arguments | `LINK_PROFILE_NONE` (0xFF), `LINK_SETPOINT_UNCHANGED` (0x8000) | distinguish "unchanged" from "zero" |
-| Integrity | CRC16/CCITT (poly 0x1021, init 0xFFFF) over header-with-crc-zeroed + payload | `linkFrameCrc()` |
-| Versioning | `LINK_VERSION` in every header; mismatched frames are dropped | the two sketches are compiled separately |
-| Retransmission | `LINK_CMD_REPEATS` (3) sends, sequence number applies once | ESP-NOW has no delivery guarantee |
-| Channel | `LINK_WIFI_CHANNEL` (1), baked into both firmwares | ESP-NOW only hears the sender's channel |
+| Transport | UART, 115200 baud, 8N1 | Mega Serial1 (18/19) ↔ panel UART2 header (GPIO44/43) |
+| Encoding | ASCII text, one record per line, `\n` terminated | readable in any serial terminal |
+| Separator | comma; a text field is always last | text may contain spaces, not CR/LF |
+| Reader | `readStringUntil('\n')` then trim | no blocking 1 s default; bounded timeout |
+| Writer | `println()` | CR/LF terminates every record |
+| Integrity | line tag + field count; unknown/malformed lines are dropped | no CRC on a short cable; a bad line changes nothing |
+| Retransmission | `LINK_CMD_REPEATS` (3) identical `C` lines | a repeated sequence number is applied once |
+| Watchdog | beacon/state silence (5 s) | panel loss removes heater authority |
 
-## 2. Frame header (12 bytes, every frame)
+## 2. Record tags
 
-| Field | Type | Meaning |
+| Tag | Direction | Layout |
 |---|---|---|
-| `magic` | u8 | start-of-frame marker |
-| `version` | u8 | `LINK_VERSION` |
-| `kind` | u8 | `LinkFrameKind` (§3) |
-| `flags` | u8 | `LINK_FLAG_PAIR` = sender is pairing / accepts a pairing peer |
-| `seq` | u32 | sender's monotonically increasing sequence number |
-| `payloadLen` | u16 | payload size in bytes |
-| `crc` | u16 | CRC16/CCITT as described above |
+| `B` | panel → controller | `B,<uptimeMs>,<hmiVersion>` |
+| `S` | controller → panel | `S,<32 integers>` (field order = `LinkState` order) |
+| `C` | panel → controller | `C,<seq>,<opcode>,<a>,<b>` |
+| `A` | controller → panel | `A,<seq>,<faults>,<result>,<opcode>,<text>` |
+| `V` | controller → panel | `V,<sessionMs>,<value>,<type>,<a>,<b>,<text>` |
 
-A frame that fails magic, version, length or CRC is discarded before it can
-change any state (REQ-FW-004), and a `seq` that has already been applied is
-re-ACKed rather than re-applied (REQ-FW-007).
+A line is discarded unless its tag is known, every numeric field parses, and
+the expected count is present (REQ-FW-004). A `C` sequence number that has
+already been applied is re-ACKed rather than re-applied (REQ-FW-007).
 
-## 3. Frame kinds and payloads
+## 3. Record kinds and payloads
 
-| `kind` | Name | Direction | Payload |
+| Tag | Name | Direction | Payload |
 |---|---|---|---|
-| 1 | `LINK_BEACON` | HMI → controller | `LinkBeacon` |
-| 2 | `LINK_STATE` | controller → HMI | `LinkState` |
-| 3 | `LINK_CMD` | HMI → controller | `LinkCmd` |
-| 4 | `LINK_ACK` | controller → HMI | `LinkAck` |
-| 5 | `LINK_EVENT` | controller → HMI | `LinkEvent` |
+| `B` | `LINK_BEACON` | HMI → controller | `LinkBeacon` |
+| `S` | `LINK_STATE` | controller → HMI | `LinkState` |
+| `C` | `LINK_CMD` | HMI → controller | `LinkCmd` |
+| `A` | `LINK_ACK` | controller → HMI | `LinkAck` |
+| `V` | `LINK_EVENT` | controller → HMI | `LinkEvent` |
 
 ### 3.1 `LinkBeacon` (HMI → controller)
 

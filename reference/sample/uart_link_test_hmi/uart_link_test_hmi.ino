@@ -1,8 +1,8 @@
 /*
  * uart_link_test_hmi — ESP32-S3 Waveshare 7″ panel side of the ColAromatic UART link test
  * ---------------------------------------------------------------------------
- * Wires:  HMI TX (GPIO16) → Mega RX1 (18)
- *         HMI RX (GPIO15) ← level shifter ← Mega TX1 (19)
+ * Wires:  HMI TX (GPIO43) → Mega RX1 (19)
+ *         HMI RX (GPIO44) ← level shifter ← Mega TX1 (18)
  *         GND common
  *
  * What it does
@@ -28,8 +28,8 @@ static const uint32_t CMD_PERIOD_MS     = 2000;   // send a test command every 2
 static const uint32_t LINK_TIMEOUT_MS_  = 5000;    // mark offline after 5 s
 
 /* ---- panel UART pins (Waveshare 7″ UART2 connector) -------------------- */
-static const int RX_PIN = 44;   // UART2 connector RX ← Mega TX1 (19) through level shifter
-static const int TX_PIN = 43;   // UART2 connector TX → Mega RX1 (18)
+static const int RX_PIN = 44;   // UART2 connector RX ← Mega TX1 (18) through level shifter
+static const int TX_PIN = 43;   // UART2 connector TX → Mega RX1 (19)
 
 /* ---- frame buffer + seq ---------------------------------------------- */
 static uint8_t  s_tx[sizeof(LinkHeader) + LINK_MAX_PAYLOAD];
@@ -238,10 +238,10 @@ void setup() {
   Serial.begin(115200);       // USB-CDC console
   delay(200);
   Serial.println(F("=== ColAromatic HMI UART link test ==="));
-  Serial.println(F("UART2: RX=GPIO15, TX=GPIO16, 115200 8N1"));
+  Serial.println(F("UART2: RX=GPIO44, TX=GPIO43, 115200 8N1"));
 
-  /* Serial2 on ESP32-S3 uses UART2 by default on pins 15/16.
-     If the Waveshare board wires them differently, override: */
+  /* UART2 peripheral routed to the "UART2" header on GPIO44/43 (these are the
+     ESP32-S3's default UART0 pins, reused here through the GPIO matrix). */
   Serial2.begin(LINK_UART_BAUD, SERIAL_8N1, RX_PIN, TX_PIN);
 
   resetParser();

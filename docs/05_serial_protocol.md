@@ -93,8 +93,10 @@ Do not reuse a tag with a different arity.
 
 ## 6. Relationship to the panel link
 
-The panel does **not** use this UART. It has its own binary ESP-NOW contract
-(`LinkFrames.h`): STATE, CMD, ACK, EVENT and BEACON frames with magic, version,
-length, CRC16 and sequence de-duplication, addressed MAC to MAC. Both links can
-be connected at once: each has its own watchdog, and losing *both* leaves the
-heater off. See docs/02 §6 for the authority table.
+The panel does **not** use this USB port. It has its own point-to-point UART
+link (`LinkFrames.h`): newline-terminated ASCII records (`S` telemetry, `A`
+ack, `V` event, `B` beacon, `C` command) read with `readStringUntil('\n')` and
+written with `println()`. Commands carry a sequence number so a repeated line
+is applied once. Both links can be connected at once: each has its own
+watchdog, and losing *both* leaves the heater off. See docs/02 §6 for the
+authority table.

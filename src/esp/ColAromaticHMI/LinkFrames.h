@@ -4,63 +4,57 @@
 #include <stddef.h>
 
 /*
- * LinkFrames — UART frame contract between the machine controller
+ * LinkFrames — shared contract between the machine controller
  * (src/arduino/ColAromaticMainController, Arduino Mega 2560) and the HMI
- * touch panel (src/esp/ColAromaticHMI, ESP32-S3-Touch-LCD-4.3).
+ * touch panel (src/esp/ColAromaticHMI, Waveshare ESP32-S3-Touch-LCD-7,
+ * 7" 800x480 capacitive).
  *
  * SINGLE SOURCE OF TRUTH for the panel protocol. This file is copied
  * verbatim into both sketch folders (Arduino IDE only compiles files inside
  * the sketch folder). Keep the two copies byte-identical.
  *
- * Transport: 115200 baud, 8N1, on the Mega's Serial1 (TX1=19 / RX1=18) and
- * the ESP32-S3 Waveshare 7" panel's UART2 (RX=44 / TX=43). There is no
- * addressing: the cable defines the peer.
- * Because a UART is a byte stream, every frame starts with LINK_MAGIC and
- * LINK_VERSION so the receiver can resynchronise after noise or a partial
- * frame. Every frame carries a CRC16, a corrupt frame is dropped, and a
- * sequence number makes the repeated delivery of a command idempotent.
+ * Transport: 115200 baud, 8N1, newline-terminated ASCII lines. The Mega uses
+ * Serial1 (TX1 = 18 / RX1 = 19); the panel uses Serial2 (UART2) on its "UART2"
+ * header, GPIO43 (TX) / GPIO44 (RX), as in the working reference sample. Each
+ * side reads with readStringUntil('\n') and writes with println(). The structs
+ * below are the in-memory snapshot format only — they are no longer copied
+ * onto the wire.
+ *
+ * Wire format (one record per line, fields separated by commas)
+ *
+ *   controller -> panel
+ *     S,<32 integers>                     telemetry, every LINK_STATE_PERIOD_MS
+ *     A,<seq>,<faults>,<result>,<opcode>,<text>
+ *     V,<sessionMs>,<value>,<type>,<a>,<b>,<text>
+ *
+ *   panel -> controller
+ *     B,<uptimeMs>,<hmiVersion>           proof-of-life beacon
+ *     C,<seq>,<opcode>,<a>,<b>            command, applied once per sequence
+ *
+ * The S record field order is the order of the LinkState members below:
+ *   uptimeMs, sessionMs, tempC10, rorCpm10, setpointC10, tempQuality,
+ *   roastState, mode, stage, stageMethod, stageConfirmed, dutyCmd, dutyApp,
+ *   fanPct, relayOn, profileIdx, endpointPending, faultsActive,
+ *   faultsLatched, clearHz, gasOhmMilli, colorStatus, roastScore, motorOn,
+ *   motorDir, redHz, greenHz, blueHz, humidityPct10, pressureHpa10,
+ *   enoseTempC10, motorSpeedSps
+ * Change that order only if both serial_link.cpp (panel) and HmiLink.cpp
+ * (controller) are changed in the same commit.
+ *
+ * A text field is always last, so it may contain spaces but not CR/LF.
  */
 
-#define LINK_MAGIC   0xCAu
-#define LINK_VERSION 1u
-
 /* Timing contract (both sides). A sender that misses LINK_TIMEOUT_MS of
-   frames from its peer must declare the link lost. The controller reacts to
+   records from its peer must declare the link lost. The controller reacts to
    HMI silence by removing heater authority (see docs/05). */
 #define LINK_BEACON_PERIOD_MS  500u   // HMI -> controller alive beacon
 #define LINK_STATE_PERIOD_MS   500u   // controller -> HMI telemetry
-#define LINK_TIMEOUT_MS        5000u  // 10 missed frames = link lost
+#define LINK_TIMEOUT_MS        5000u  // 10 missed records = link lost
 #define LINK_CMD_REPEATS       3u     // each command sent 3x, applied once
 #define LINK_PAIR_WINDOW_MS    60000u // link restart window after boot / demand
 
 /* UART line settings, shared so a wiring note cannot drift from the code. */
 #define LINK_UART_BAUD         115200u
-
-/* Largest payload either side may send. LinkState is the largest frame and
-   stays well below this. A frame claiming a longer payload is discarded by
-   the parser before it can overrun a buffer. */
-#define LINK_MAX_PAYLOAD       128u
-
-/* ---- Frame header (12 bytes, little endian) --------------------------- */
-struct __attribute__((packed)) LinkHeader {
-  uint8_t magic;     // LINK_MAGIC
-  uint8_t version;   // LINK_VERSION
-  uint8_t kind;      // LinkFrameKind
-  uint8_t flags;     // LINK_FLAG_*
-  uint32_t seq;      // sender's monotonically increasing sequence number
-  uint16_t payloadLen;
-  uint16_t crc;      // CRC16/CCITT over header-without-crc + payload
-};
-
-#define LINK_FLAG_PAIR 0x01u  // sender is (re)starting the link / alive
-
-enum LinkFrameKind : uint8_t {
-  LINK_BEACON = 1,  // HMI -> controller: alive + link restart request
-  LINK_STATE  = 2,  // controller -> HMI: telemetry snapshot
-  LINK_CMD    = 3,  // HMI -> controller: operator command
-  LINK_ACK    = 4,  // controller -> HMI: command result
-  LINK_EVENT  = 5,  // controller -> HMI: stage/fault/session event
-};
 
 /* ---- Beacon: HMI -> controller ---------------------------------------- */
 struct __attribute__((packed)) LinkBeacon {
@@ -254,35 +248,3 @@ enum LinkFaultBit : uint16_t {
 #define LINK_PROFILE_NONE 0xFFu
 #define LINK_SETPOINT_UNCHANGED ((int16_t)0x8000)
 #define LINK_ROAST_SCORE_NA 0xFFu
-
-/* ---- CRC16/CCITT (poly 0x1021, init 0xFFFF) --------------------------- */
-static inline uint16_t linkCrc16(const uint8_t *data, size_t len) {
-  uint16_t crc = 0xFFFFu;
-  for (size_t i = 0; i < len; i++) {
-    crc ^= (uint16_t)data[i] << 8;
-    for (int bit = 0; bit < 8; bit++) {
-      crc = (crc & 0x8000u) ? (uint16_t)((crc << 1) ^ 0x1021u) : (uint16_t)(crc << 1);
-    }
-  }
-  return crc;
-}
-
-/* CRC covers the header with the crc field treated as zero, then payload. */
-static inline uint16_t linkFrameCrc(const LinkHeader *header, const uint8_t *payload, uint16_t payloadLen) {
-  uint8_t buf[sizeof(LinkHeader)];
-  for (size_t i = 0; i < sizeof(LinkHeader); i++) buf[i] = ((const uint8_t *)header)[i];
-  buf[10] = 0;  // crc field occupies bytes 10..11
-  buf[11] = 0;
-  uint16_t crc = linkCrc16(buf, sizeof(LinkHeader));
-  if (payloadLen > 0 && payload != NULL) {
-    /* Continue the CRC over the payload without reallocating a big buffer:
-       feed it byte by byte through the same routine by chaining. */
-    for (size_t i = 0; i < payloadLen; i++) {
-      crc ^= (uint16_t)payload[i] << 8;
-      for (int bit = 0; bit < 8; bit++) {
-        crc = (crc & 0x8000u) ? (uint16_t)((crc << 1) ^ 0x1021u) : (uint16_t)(crc << 1);
-      }
-    }
-  }
-  return crc;
-}

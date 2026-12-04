@@ -7,21 +7,33 @@
 /*
  * HmiLink — UART link to the HMI touch panel (Serial1 on the Mega).
  *
- * The old ESP-NOW transport was addressed by MAC and needed pairing. A UART
- * is point-to-point, so the cable is the pairing: the panel beacons every
- * LINK_BEACON_PERIOD_MS and the controller answers with state. Silence from
- * the panel for LINK_TIMEOUT_MS removes heater authority, exactly as before.
+ * The link is plain ASCII, one newline-terminated line per message, so the
+ * traffic can be watched with any serial terminal. There are no binary
+ * headers, length fields or CRC bytes on the wire any more.
  *
- * Framing
- *   A UART delivers bytes, not packets. The parser searches for
- *   LINK_MAGIC/LINK_VERSION, reads payloadLen, rejects anything larger than
- *   LINK_MAX_PAYLOAD, and only then applies the CRC16. A corrupt frame is
- *   dropped before it can change machine state.
+ *   controller -> panel
+ *     S,<32 numeric fields>      telemetry snapshot (see sendStateLine)
+ *     A,<seq>,<faults>,<result>,<opcode>,<text>
+ *     V,<sessionMs>,<value>,<type>,<a>,<b>,<text>
+ *
+ *   panel -> controller
+ *     B,<uptimeMs>,<version>     proof-of-life beacon
+ *     C,<seq>,<opcode>,<a>,<b>   operator command
+ *
+ * Reading uses Serial1.readStringUntil('\n'); writing uses println(), so each
+ * message ends with CR/LF and the receiver trims it. A corrupt or unknown line
+ * is ignored before it can change machine state, and an unknown line does not
+ * refresh the watchdog.
+ *
+ * Wiring (Mega 2560, fixed hardware pins):
+ *     Mega TX1 = 18  -> level shifter/divider -> panel RX  (GPIO44)
+ *     Mega RX1 = 19  <- panel TX (GPIO43)       (3.3 V is enough for the Mega)
+ *     GND common.
  *
  * Delivery
- *   Commands are repeated by the sender (LINK_CMD_REPEATS) and applied
- *   exactly once here. The last ACK is kept for a duplicate, so a lost ACK
- *   does not make the operator press twice.
+ *   Commands are repeated by the sender (LINK_CMD_REPEATS) with one sequence
+ *   number and applied exactly once here. The last ACK is kept for a
+ *   duplicate, so a lost ACK does not make the operator press twice.
  */
 class HmiLink {
  public:
@@ -55,19 +67,13 @@ class HmiLink {
 
  private:
   void poll();
-  void handleFrame(const LinkHeader &hdr, const uint8_t *payload);
-  void resetParser();
-  bool sendFrame(uint8_t kind, uint8_t flags, uint32_t seq,
-                 const void *payload, uint16_t len, uint8_t repeat);
-
-  uint8_t _rx[sizeof(LinkHeader) + LINK_MAX_PAYLOAD];
-  uint16_t _rxLen = 0;
-  uint16_t _rxExpected = 0;
+  void handleLine(const String &line);
+  void sendStateLine(const LinkState &state);
+  void sendText(const char *text);
 
   bool _heard = false;
   uint32_t _lastRxMs = 0;
   uint32_t _lastStateMs = 0;
-  uint32_t _seq = 1;
   bool _justPaired = false;
 
   /* pending incoming command (single slot: commands are rare and repeated) */

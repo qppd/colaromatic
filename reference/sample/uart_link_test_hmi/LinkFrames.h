@@ -12,7 +12,7 @@
  * verbatim into both sketch folders (Arduino IDE only compiles files inside
  * the sketch folder). Keep the two copies byte-identical.
  *
- * Transport: 115200 baud, 8N1, on the Mega's Serial1 (TX1=19 / RX1=18) and
+ * Transport: 115200 baud, 8N1, on the Mega's Serial1 (TX1=18 / RX1=19) and
  * the ESP32-S3 Waveshare 7" panel's UART2 (RXD2=15 / TXD2=16). There is no
  * addressing: the cable defines the peer.
  * Because a UART is a byte stream, every frame starts with LINK_MAGIC and

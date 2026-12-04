@@ -1,13 +1,14 @@
 /*
  * ColAromatic — HMI touch panel firmware (PROVISIONAL)
  *
- * Waveshare ESP32-S3-Touch-LCD-7 panel. Renders the operator interface and
- * talks to the Arduino Mega 2560 controller over a cabled UART (the panel's
- * Serial2 / UART2, 115200 8N1). There is no PC in the machine and no network:
- * the panel and the controller are the whole system.
+ * Waveshare ESP32-S3-Touch-LCD-7 panel (7" 800x480 capacitive). Renders the
+ * operator interface and talks to the Arduino Mega 2560 controller over a
+ * cabled ASCII UART (the panel's UART2 header, GPIO43/44, 115200 8N1). There
+ * is no PC in the machine and no network: the panel and the controller are the
+ * whole system.
  *
- *   HMI.ino              this file — setup()/loop() orchestration
- *   serial_link.*        UART transport, framing, beacons (LinkFrames.h)
+ *   ColAromaticHMI.ino   this file — setup()/loop() orchestration
+ *   serial_link.*        ASCII UART transport, beacons, commands (LinkFrames.h)
  *   hmi_data.*           the panel's locked copy of the controller telemetry
  *   screen_manager.*     screen lifecycle and navigation
  *   boot_screen.*        splash with the UART port and the link state
@@ -26,12 +27,17 @@
  * substitute for the machine's physical E-stop and thermal cutoff.
  *
  * SETUP
- *   The link is a cable, not a radio: there is no MAC to pair. Wire the
- *   Mega TX1 (19) through a level shifter to the panel's UART2 RX (GPIO44),
- *   and the panel's UART2 TX (GPIO43) to the Mega RX1 (18), plus GND to GND
- *   (docs/04_wiring_and_pinmap.md).
- *   Power both boards and they are paired; DIAGNOSTICS -> RESTART LINK asks the
- *   controller to restart the link if the beacons ever get out of sync.
+ *   The link is a cable, not a radio: there is no MAC to pair. Set the board's
+ *   UART selector to UART2, wire the Mega TX1 (GPIO 18) through a level shifter
+ *   or divider to the panel UART2 RX (GPIO 44), and the panel UART2 TX
+ *   (GPIO 43) to the Mega RX1 (GPIO 19), plus GND to GND
+ *   (docs/04_wiring_and_pinmap.md, docs/17 §7).
+ *   In Arduino IDE select Tools -> USB CDC On Boot -> Enabled: GPIO43/44 are
+ *   also the UART0 console pins, so the USB CDC port carries the log while
+ *   UART2 carries telemetry and commands. This mirrors the tested reference
+ *   sample (reference/sample/uart_link_test_*). Power both boards and they are
+ *   linked; DIAGNOSTICS -> RESTART LINK sends OP_PAIR if a fresh state frame
+ *   is needed.
  *
  * The board support files (lvgl_v8_port.*, esp_panel_board_custom_conf.h) are
  * taken from the reference MultiDryerHMI sketch, which ran on the same
