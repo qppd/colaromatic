@@ -4,7 +4,7 @@
  * Left: the probe temperature on a 0-250 degC gauge with the roast band marked,
  * the target and the session timer. Right: rate of rise, heater duty and stage,
  * plus the colour/temperature quality line. Bottom: the four actions that must
- * be reachable in one tap (START, HOLD/RESUME, STOP & COOL, E-STOP).
+ * be reachable in one tap (START, HOLD/RESUME, STOP).
  *
  * Every value is a copy of the controller's own telemetry; when the link is
  * down the numbers are replaced by "--" rather than showing the last frame as
@@ -20,6 +20,7 @@
 #include "hmi_data.h"
 #include "screen_manager.h"
 #include "serial_link.h"
+#include "ui_format.h"
 #include "ui_styles.h"
 #include "ui_theme.h"
 
@@ -35,6 +36,9 @@ static lv_obj_t *rorValueLabel = NULL;
 static lv_obj_t *dutyValueLabel = NULL;
 static lv_obj_t *dutyBar = NULL;
 static lv_obj_t *qualityLabel = NULL;
+static lv_obj_t *rawTempLabel = NULL;
+static lv_obj_t *rawEnvLabel = NULL;
+static lv_obj_t *rawActLabel = NULL;
 static lv_obj_t *profileLabel = NULL;
 static lv_obj_t *stateLabel = NULL;
 static lv_obj_t *connIcon = NULL;
@@ -85,13 +89,42 @@ static void startCb(lv_event_t *e) {
   if (!hmiCmdStart()) {
     showAlert("LINK DOWN", "Could not send START: no controller link.",
               ALERT_ERROR);
+  } else {
+    setHidden(startBtn, true);  // do not offer a second START while it lands
   }
 }
 
-static void holdCb(lv_event_t *e) { (void)e; hmiCmdHold(); }
-static void resumeCb(lv_event_t *e) { (void)e; hmiCmdResume(); }
-static void coolCb(lv_event_t *e) { (void)e; hmiCmdCool(); }
-static void estopCb(lv_event_t *e) { (void)e; hmiCmdEstop(); }
+/* Hide each action as soon as it is sent. Telemetry restores the correct one
+   within 500 ms, and the operator cannot double-tap a command that the
+   controller would then refuse as "already active". When the link is down the
+   command cannot be sent: say so instead of hiding the button. */
+static void holdCb(lv_event_t *e) {
+  (void)e;
+  if (hmiCmdHold()) {
+    setHidden(holdBtn, true);
+  } else {
+    showAlert("LINK DOWN", "Could not send HOLD: no controller link.",
+              ALERT_ERROR);
+  }
+}
+static void resumeCb(lv_event_t *e) {
+  (void)e;
+  if (hmiCmdResume()) {
+    setHidden(resumeBtn, true);
+  } else {
+    showAlert("LINK DOWN", "Could not send RESUME: no controller link.",
+              ALERT_ERROR);
+  }
+}
+static void coolCb(lv_event_t *e) {
+  (void)e;
+  if (hmiCmdCool()) {
+    setHidden(coolBtn, true);
+  } else {
+    showAlert("LINK DOWN", "Could not send STOP: no controller link.",
+              ALERT_ERROR);
+  }
+}
 
 /* ---- widgets ------------------------------------------------------------ */
 
@@ -134,7 +167,7 @@ static lv_obj_t *createTempGauge(lv_obj_t *parent) {
 static lv_obj_t *createValueCard(lv_obj_t *parent, const char *title,
                                  lv_obj_t **valueOut, lv_color_t valueColor,
                                  lv_coord_t w) {
-  lv_obj_t *card = createCard(parent, w, 120);
+  lv_obj_t *card = createCard(parent, w, 108);
   lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
                         LV_FLEX_ALIGN_CENTER);
@@ -220,7 +253,7 @@ lv_obj_t *createDashboardScreen() {
   lv_obj_set_scrollbar_mode(rightCol, LV_SCROLLBAR_MODE_OFF);
 
   lv_obj_t *cardsRow = lv_obj_create(rightCol);
-  lv_obj_set_size(cardsRow, 440, 120);
+  lv_obj_set_size(cardsRow, 440, 108);
   lv_obj_align(cardsRow, LV_ALIGN_TOP_LEFT, 0, 0);
   lv_obj_set_style_bg_opa(cardsRow, LV_OPA_TRANSP, 0);
   lv_obj_set_style_border_width(cardsRow, 0, 0);
@@ -230,35 +263,49 @@ lv_obj_t *createDashboardScreen() {
   lv_obj_set_flex_align(cardsRow, LV_FLEX_ALIGN_SPACE_BETWEEN,
                         LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-  createValueCard(cardsRow, "RoR  \xC2\xB0" "C/min", &rorValueLabel,
+  createValueCard(cardsRow, "RoR \xC2\xB0" "C/min", &rorValueLabel,
                   COLOR_CHART_ROR, 105);
-  createValueCard(cardsRow, "Duty  %", &dutyValueLabel, COLOR_ACCENT, 105);
-  createValueCard(cardsRow, "roast score", &scoreLabel, COLOR_CHART_COLOR,
-                  105);
+  createValueCard(cardsRow, "Duty %", &dutyValueLabel, COLOR_ACCENT, 100);
+  createValueCard(cardsRow, "score /100", &scoreLabel, COLOR_CHART_COLOR,
+                  100);
   lv_obj_t *stageCard = createValueCard(cardsRow, "stage", &stageValueLabel,
-                                        COLOR_TEXT_PRIMARY, 105);
+                                        COLOR_TEXT_PRIMARY, 125);
+  /* The card is a quarter of the row: use the compact stage name and a medium
+     value font so "1ST CRACK" and "TURN" fit without pushing the method line
+     over the value. */
+  lv_obj_set_style_text_font(rorValueLabel, FONT_MEDIUM, 0);
+  lv_obj_set_style_text_font(dutyValueLabel, FONT_MEDIUM, 0);
+  lv_obj_set_style_text_font(scoreLabel, FONT_MEDIUM, 0);
+  lv_obj_set_style_text_font(stageValueLabel, FONT_SMALL, 0);
+  lv_obj_set_width(stageValueLabel, LV_PCT(100));
+  lv_label_set_long_mode(stageValueLabel, LV_LABEL_LONG_CLIP);
+  lv_obj_set_style_text_align(stageValueLabel, LV_TEXT_ALIGN_CENTER, 0);
   stageMethodLabel = lv_label_create(stageCard);
   lv_label_set_text(stageMethodLabel, "");
+  lv_obj_set_width(stageMethodLabel, LV_PCT(100));
+  lv_label_set_long_mode(stageMethodLabel, LV_LABEL_LONG_CLIP);
+  lv_obj_set_style_text_align(stageMethodLabel, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_set_style_text_font(stageMethodLabel, FONT_SMALL, 0);
   lv_obj_set_style_text_color(stageMethodLabel, COLOR_TEXT_SECONDARY, 0);
 
   /* Heater duty bar: the applied duty against the controller's ceiling. */
   dutyBar = lv_bar_create(rightCol);
-  lv_obj_set_size(dutyBar, 440, 12);
-  lv_obj_align(dutyBar, LV_ALIGN_TOP_LEFT, 0, 126);
+  lv_obj_set_size(dutyBar, 440, 10);
+  lv_obj_align(dutyBar, LV_ALIGN_TOP_LEFT, 0, 112);
   lv_bar_set_range(dutyBar, 0, 100);
   lv_bar_set_value(dutyBar, 0, LV_ANIM_OFF);
   lv_obj_set_style_bg_color(dutyBar, COLOR_BG_CARD, 0);
   lv_obj_set_style_bg_color(dutyBar, COLOR_ACCENT, LV_PART_INDICATOR);
-  lv_obj_set_style_radius(dutyBar, 6, 0);
-  lv_obj_set_style_radius(dutyBar, 6, LV_PART_INDICATOR);
+  lv_obj_set_style_radius(dutyBar, 5, 0);
+  lv_obj_set_style_radius(dutyBar, 5, LV_PART_INDICATOR);
 
-  lv_obj_t *infoCard = createCard(rightCol, 440, 96);
-  lv_obj_align(infoCard, LV_ALIGN_TOP_LEFT, 0, 146);
+  lv_obj_t *infoCard = createCard(rightCol, 440, 80);
+  lv_obj_align(infoCard, LV_ALIGN_TOP_LEFT, 0, 126);
   lv_obj_set_flex_flow(infoCard, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_flex_align(infoCard, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START,
                         LV_FLEX_ALIGN_START);
-  lv_obj_set_style_pad_row(infoCard, 2, 0);
+  lv_obj_set_style_pad_all(infoCard, 8, 0);
+  lv_obj_set_style_pad_row(infoCard, 1, 0);
 
   profileLabel = lv_label_create(infoCard);
   lv_label_set_text(profileLabel, "profile: --");
@@ -275,6 +322,32 @@ lv_obj_t *createDashboardScreen() {
   lv_obj_set_style_text_font(endpointLabel, FONT_SMALL, 0);
   lv_obj_set_style_text_color(endpointLabel, COLOR_WARNING, 0);
   setHidden(endpointLabel, true);
+
+  /* Raw sensor values: the gauges and cards are smoothed/derived views, this
+     card is what the controller actually sampled. It is also the quickest way
+     to see a dead probe or a colour channel that is stuck at zero. */
+  lv_obj_t *rawCard = createCard(rightCol, 440, 74);
+  lv_obj_align(rawCard, LV_ALIGN_TOP_LEFT, 0, 210);
+  lv_obj_set_flex_flow(rawCard, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(rawCard, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START,
+                        LV_FLEX_ALIGN_START);
+  lv_obj_set_style_pad_all(rawCard, 6, 0);
+  lv_obj_set_style_pad_row(rawCard, 0, 0);
+
+  rawTempLabel = lv_label_create(rawCard);
+  lv_label_set_text(rawTempLabel, "TC --   CLR --   R --  G --  B --");
+  lv_obj_set_style_text_font(rawTempLabel, FONT_SMALL, 0);
+  lv_obj_set_style_text_color(rawTempLabel, COLOR_TEXT_PRIMARY, 0);
+
+  rawEnvLabel = lv_label_create(rawCard);
+  lv_label_set_text(rawEnvLabel, "GAS --   RH --   P --   BME --");
+  lv_obj_set_style_text_font(rawEnvLabel, FONT_SMALL, 0);
+  lv_obj_set_style_text_color(rawEnvLabel, COLOR_TEXT_SECONDARY, 0);
+
+  rawActLabel = lv_label_create(rawCard);
+  lv_label_set_text(rawActLabel, "DUTY --   FAN --   MOTOR --   RELAY --");
+  lv_obj_set_style_text_font(rawActLabel, FONT_SMALL, 0);
+  lv_obj_set_style_text_color(rawActLabel, COLOR_TEXT_SECONDARY, 0);
 
   lv_obj_t *navRow = lv_obj_create(rightCol);
   lv_obj_set_size(navRow, 440, 52);
@@ -318,28 +391,24 @@ lv_obj_t *createDashboardScreen() {
   lv_obj_set_flex_align(bottomBar, LV_FLEX_ALIGN_SPACE_BETWEEN,
                         LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-  startBtn = createButton(bottomBar, LV_SYMBOL_PLAY " START", 170, 44,
+  startBtn = createButton(bottomBar, LV_SYMBOL_PLAY " START", 180, 44,
                           &style_btn_success);
   lv_obj_add_event_cb(startBtn, startCb, LV_EVENT_CLICKED, NULL);
 
-  holdBtn = createButton(bottomBar, LV_SYMBOL_PAUSE " HOLD", 150, 44,
+  holdBtn = createButton(bottomBar, LV_SYMBOL_PAUSE " HOLD", 170, 44,
                          &style_btn_nav);
   lv_obj_add_event_cb(holdBtn, holdCb, LV_EVENT_CLICKED, NULL);
 
-  resumeBtn = createButton(bottomBar, LV_SYMBOL_PLAY " RESUME", 150, 44,
+  resumeBtn = createButton(bottomBar, LV_SYMBOL_PLAY " RESUME", 170, 44,
                            &style_btn_success);
   lv_obj_add_event_cb(resumeBtn, resumeCb, LV_EVENT_CLICKED, NULL);
 
-  coolBtn = createButton(bottomBar, LV_SYMBOL_STOP " STOP & COOL", 170, 44,
+  /* The physical 220 V emergency stop is the machine's safety device. This is
+     the operator's normal end-of-roast stop; it removes heater authority and
+     starts the cooling phase. */
+  coolBtn = createButton(bottomBar, LV_SYMBOL_STOP " STOP", 170, 44,
                          &style_btn_primary);
   lv_obj_add_event_cb(coolBtn, coolCb, LV_EVENT_CLICKED, NULL);
-
-  /* Emergency stop is never hidden and never asks for confirmation: the
-     controller's own E-stop input is the primary protection, this is the
-     software path the operator can reach from the panel. */
-  lv_obj_t *estopBtn = createButton(bottomBar, LV_SYMBOL_WARNING " E-STOP", 150,
-                                    44, &style_btn_danger);
-  lv_obj_add_event_cb(estopBtn, estopCb, LV_EVENT_CLICKED, NULL);
 
   return scr;
 }
@@ -383,8 +452,9 @@ void updateDashboardScreen() {
   }
   if (lv_obj_is_valid(tempValueLabel)) {
     if (haveTemp) {
-      lv_label_set_text_fmt(tempValueLabel, "%.1f \xC2\xB0" "C",
-                            (double)(st.tempC10 / 10.0f));
+      char buf[24];
+      uiFmtTenths(buf, sizeof(buf), st.tempC10, false, " \xC2\xB0" "C");
+      lv_label_set_text(tempValueLabel, buf);
       lv_obj_set_style_text_color(tempValueLabel, COLOR_TEXT_PRIMARY, 0);
     } else {
       lv_label_set_text(tempValueLabel, "--");
@@ -393,8 +463,11 @@ void updateDashboardScreen() {
   }
   if (lv_obj_is_valid(targetLabel)) {
     if (connected && st.setpointC10 != INT16_MIN) {
-      lv_label_set_text_fmt(targetLabel, "target %.1f \xC2\xB0" "C",
-                            (double)(st.setpointC10 / 10.0f));
+      char num[20];
+      char buf[32];
+      uiFmtTenths(num, sizeof(num), st.setpointC10, false, "");
+      snprintf(buf, sizeof(buf), "target %s \xC2\xB0" "C", num);
+      lv_label_set_text(targetLabel, buf);
     } else {
       lv_label_set_text(targetLabel, "target --");
     }
@@ -412,16 +485,18 @@ void updateDashboardScreen() {
   /* ---- cards ---- */
   if (lv_obj_is_valid(rorValueLabel)) {
     if (connected && st.rorCpm10 != INT16_MIN) {
-      lv_label_set_text_fmt(rorValueLabel, "%+.1f",
-                            (double)(st.rorCpm10 / 10.0f));
+      char buf[20];
+      uiFmtTenths(buf, sizeof(buf), st.rorCpm10, true, "");
+      lv_label_set_text(rorValueLabel, buf);
     } else {
       lv_label_set_text(rorValueLabel, "--");
     }
   }
   if (lv_obj_is_valid(dutyValueLabel)) {
     if (connected) {
-      lv_label_set_text_fmt(dutyValueLabel, "%u/%u",
-                            (unsigned)st.dutyApp, (unsigned)st.dutyCmd);
+      char buf[8];
+      snprintf(buf, sizeof(buf), "%u", (unsigned)st.dutyApp);
+      lv_label_set_text(dutyValueLabel, buf);
     } else {
       lv_label_set_text(dutyValueLabel, "--");
     }
@@ -434,23 +509,23 @@ void updateDashboardScreen() {
      sensor is valid so a dead channel never masquerades as a reading. */
   if (lv_obj_is_valid(scoreLabel)) {
     if (connected && st.roastScore != LINK_ROAST_SCORE_NA) {
-      lv_label_set_text_fmt(scoreLabel, "%u /100",
-                            (unsigned)st.roastScore);
+      char buf[8];
+      snprintf(buf, sizeof(buf), "%u", (unsigned)st.roastScore);
+      lv_label_set_text(scoreLabel, buf);
       lv_obj_set_style_text_color(scoreLabel, COLOR_CHART_COLOR, 0);
     } else {
-      lv_label_set_text(scoreLabel, "-- /100");
+      lv_label_set_text(scoreLabel, "--");
       lv_obj_set_style_text_color(scoreLabel, COLOR_TEXT_SECONDARY, 0);
     }
   }
   if (lv_obj_is_valid(stageValueLabel)) {
     lv_label_set_text(stageValueLabel,
-                      connected ? hmiStageText(st.stage) : "--");
+                      connected ? hmiStageShortText(st.stage) : "--");
   }
   if (lv_obj_is_valid(stageMethodLabel)) {
     if (connected) {
-      lv_label_set_text_fmt(stageMethodLabel, "%s \xC2\xB7 %s",
-                            hmiStageMethodText(st.stageMethod),
-                            st.stageConfirmed ? "confirmed" : "estimated");
+      lv_label_set_text(stageMethodLabel,
+                        st.stageConfirmed ? "confirmed" : "estimated");
     } else {
       lv_label_set_text(stageMethodLabel, "");
     }
@@ -478,6 +553,62 @@ void updateDashboardScreen() {
       lv_label_set_text(qualityLabel, "no telemetry");
     }
   }
+  /* ---- raw sensors ---- */
+  if (lv_obj_is_valid(rawTempLabel) && lv_obj_is_valid(rawEnvLabel) &&
+      lv_obj_is_valid(rawActLabel)) {
+    if (!connected) {
+      lv_label_set_text(rawTempLabel, "TC --   CLR --   R --  G --  B --");
+      lv_label_set_text(rawEnvLabel, "GAS --   RH --   P --   BME --");
+      lv_label_set_text(rawActLabel, "DUTY --   FAN --   MOTOR --   RELAY --");
+    } else {
+      char tc[16];
+      char gas[20];
+      char rh[16];
+      char pres[20];
+      char bme[16];
+      char buf[96];
+
+      if (st.tempC10 == INT16_MIN) {
+        snprintf(tc, sizeof(tc), "--");
+      } else {
+        uiFmtTenths(tc, sizeof(tc), st.tempC10, false, "C");
+      }
+      uiFmtGasKOhm(gas, sizeof(gas), st.gasOhmMilli, "k");
+      if (st.humidityPct10 == INT16_MIN) {
+        snprintf(rh, sizeof(rh), "--");
+      } else {
+        uiFmtTenths(rh, sizeof(rh), st.humidityPct10, false, "%");
+      }
+      if (st.pressureHpa10 == 0) {
+        snprintf(pres, sizeof(pres), "--");
+      } else {
+        uiFmtTenths(pres, sizeof(pres), (int32_t)st.pressureHpa10, false,
+                    "hPa");
+      }
+      if (st.enoseTempC10 == INT16_MIN) {
+        snprintf(bme, sizeof(bme), "--");
+      } else {
+        uiFmtTenths(bme, sizeof(bme), st.enoseTempC10, false, "C");
+      }
+
+      snprintf(buf, sizeof(buf), "TC %s   CLR %lu   R %lu  G %lu  B %lu", tc,
+               (unsigned long)st.clearHz, (unsigned long)st.redHz,
+               (unsigned long)st.greenHz, (unsigned long)st.blueHz);
+      lv_label_set_text(rawTempLabel, buf);
+
+      snprintf(buf, sizeof(buf), "GAS %s   RH %s   P %s   BME %s", gas, rh,
+               pres, bme);
+      lv_label_set_text(rawEnvLabel, buf);
+
+      snprintf(buf, sizeof(buf),
+               "DUTY %u/%u%%   FAN %u%%   MOTOR %d sps   RELAY %s",
+               (unsigned)st.dutyApp, (unsigned)st.dutyCmd,
+               (unsigned)st.fanPct, (int)st.motorSpeedSps,
+               st.relayOn ? "ON" : "OFF");
+      lv_label_set_text(rawActLabel, buf);
+    }
+  }
+
   if (lv_obj_is_valid(endpointLabel)) {
     const bool pending = connected && st.endpointPending;
     setHidden(endpointLabel, !pending);
@@ -495,7 +626,4 @@ void updateDashboardScreen() {
   setHidden(holdBtn, !(rs == ROAST_RUNNING));
   setHidden(resumeBtn, !(rs == ROAST_HOLD));
   setHidden(coolBtn, !(rs == ROAST_RUNNING || rs == ROAST_HOLD));
-
-  /* E-STOP stays available even offline: if the link is down the operator can
-     still use the machine's physical E-stop, and this button is harmless. */
 }

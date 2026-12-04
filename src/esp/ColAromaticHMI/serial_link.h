@@ -88,7 +88,6 @@ bool hmiCmdStart();
 bool hmiCmdHold();
 bool hmiCmdResume();
 bool hmiCmdCool();
-bool hmiCmdEstop();
 bool hmiCmdReset();
 bool hmiCmdSetDuty(uint8_t pct);
 bool hmiCmdSetMode(uint8_t mode);

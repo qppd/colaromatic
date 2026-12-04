@@ -25,6 +25,7 @@
 #include "hmi_data.h"
 #include "screen_manager.h"
 #include "serial_link.h"
+#include "ui_format.h"
 #include "ui_styles.h"
 #include "ui_theme.h"
 
@@ -150,10 +151,20 @@ static void startCb(lv_event_t *e) {
   if (!hmiCmdStart()) {
     showAlert("LINK DOWN", "Could not send START: no controller link.",
               ALERT_ERROR);
+  } else {
+    setHidden(startBtn, true);
   }
 }
 
-static void coolCb(lv_event_t *e) { (void)e; hmiCmdCool(); }
+static void coolCb(lv_event_t *e) {
+  (void)e;
+  if (hmiCmdCool()) {
+    setHidden(coolBtn, true);
+  } else {
+    showAlert("LINK DOWN", "Could not send STOP: no controller link.",
+              ALERT_ERROR);
+  }
+}
 
 /* ---- widget builders ---------------------------------------------------- */
 
@@ -386,7 +397,7 @@ lv_obj_t *createControlScreen() {
                           &style_btn_success);
   lv_obj_add_event_cb(startBtn, startCb, LV_EVENT_CLICKED, NULL);
 
-  coolBtn = createButton(btnRow, LV_SYMBOL_STOP " STOP & COOL", 165, 48,
+  coolBtn = createButton(btnRow, LV_SYMBOL_STOP " STOP", 165, 48,
                          &style_btn_primary);
   lv_obj_add_event_cb(coolBtn, coolCb, LV_EVENT_CLICKED, NULL);
 
@@ -449,8 +460,9 @@ void updateControlScreen() {
 
   /* ---- setpoint (degC*10 -> degC) ---- */
   if (lv_obj_is_valid(setpointLabel)) {
-    lv_label_set_text_fmt(setpointLabel, "%.1f \xC2\xB0" "C",
-                          (double)(setpointC10 / 10.0f));
+    char buf[24];
+    uiFmtTenths(buf, sizeof(buf), setpointC10, false, " \xC2\xB0" "C");
+    lv_label_set_text(setpointLabel, buf);
   }
 
   /* ---- manual duty ---- */

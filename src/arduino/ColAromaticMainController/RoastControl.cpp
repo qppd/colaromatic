@@ -26,6 +26,7 @@ void RoastControl::begin() {
   _hold = false;
   _endpointPending = false;
   _sessionStartMs = 0;
+  _sessionEndMs = 0;
   _coolingStartMs = 0;
   _coolingTempOk = false;
   _nowMs = 0;
@@ -383,6 +384,7 @@ void RoastControl::onControlTick(const Sample &sample, float dtS) {
 void RoastControl::beginCooling(uint32_t nowMs, const char *reason,
                                 const char *status) {
   _state = ROAST_COOLING;
+  _sessionEndMs = nowMs;   // the roast timer stops when the operator stops it
   _coolingStartMs = nowMs;
   _coolingTempOk = false;
   _hold = false;
@@ -457,6 +459,7 @@ uint8_t RoastControl::start(uint8_t profileIdx, int16_t setpoint10,
   _endpointPending = false;
   _profileIdx = profileIdx;
   _sessionStartMs = _nowMs;
+  _sessionEndMs = 0;
   _lastSensorMs = _nowMs;
   _lastControlMs = _nowMs;          // first control tick on the next pass
   _coolingStartMs = 0;
@@ -663,7 +666,11 @@ uint16_t RoastControl::extraFaults() const {
 
 uint32_t RoastControl::sessionMs(uint32_t nowMs) const {
   if (_state == ROAST_IDLE) return 0;
-  return nowMs - _sessionStartMs;
+  /* The session clock is the roast clock, not the cooling clock. Freeze it at
+     the stop instant so pressing STOP on the panel does not leave a timer
+     counting up while the machine is already off. */
+  const uint32_t end = (_sessionEndMs != 0) ? _sessionEndMs : nowMs;
+  return end - _sessionStartMs;
 }
 
 bool RoastControl::consumeRunaway() {

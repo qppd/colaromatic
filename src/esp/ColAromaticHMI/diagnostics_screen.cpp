@@ -17,6 +17,7 @@
 #include "hmi_data.h"
 #include "screen_manager.h"
 #include "serial_link.h"
+#include "ui_format.h"
 #include "ui_styles.h"
 #include "ui_theme.h"
 
@@ -307,9 +308,11 @@ void updateDiagnosticsScreen() {
       lv_label_set_text(tempValue, hmiTempQualityText(st.tempQuality));
       setValueColor(tempValue, COLOR_DANGER);
     } else {
-      lv_label_set_text_fmt(tempValue, "%.2f \xC2\xB0" "C \xC2\xB7 %s",
-                            (double)(st.tempC10 / 10.0f),
-                            hmiTempQualityText(st.tempQuality));
+      char t[20];
+      uiFmtHundredths(t, sizeof(t), (int32_t)st.tempC10 * 10, false, "");
+      snprintf(text, sizeof(text), "%s \xC2\xB0" "C \xC2\xB7 %s", t,
+               hmiTempQualityText(st.tempQuality));
+      lv_label_set_text(tempValue, text);
       setValueColor(tempValue,
                     st.tempQuality == TEMP_OK ? COLOR_TEXT_PRIMARY
                                               : COLOR_WARNING);
@@ -323,12 +326,13 @@ void updateDiagnosticsScreen() {
                                                              : COLOR_WARNING);
   }
   if (lv_obj_is_valid(gasValue)) {
+    char g[24];
+    uiFmtGasKOhm(g, sizeof(g), st.gasOhmMilli, " k\xCE\xA9");
     if (st.gasOhmMilli == INT32_MIN) {
       lv_label_set_text(gasValue, "not available");
       setValueColor(gasValue, COLOR_TEXT_SECONDARY);
     } else {
-      lv_label_set_text_fmt(gasValue, "%.2f k\xCE\xA9",
-                            (double)(st.gasOhmMilli / 1.0e6f));
+      lv_label_set_text(gasValue, g);
       setValueColor(gasValue, COLOR_TEXT_PRIMARY);
     }
   }
@@ -382,8 +386,10 @@ void updateDiagnosticsScreen() {
       continue;
     }
     const HmiEvent &ev = events[i];
-    lv_label_set_text_fmt(eventRows[i], "%5lus  %-9s %s",
-                          (unsigned long)(ev.sessionMs / 1000UL),
-                          hmiEventText(ev.type), ev.text);
+    char evbuf[80];
+    snprintf(evbuf, sizeof(evbuf), "%5lus  %-9s %s",
+             (unsigned long)(ev.sessionMs / 1000UL), hmiEventText(ev.type),
+             ev.text);
+    lv_label_set_text(eventRows[i], evbuf);
   }
 }

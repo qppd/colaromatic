@@ -30,14 +30,15 @@ roast is live the serial path cannot drive the heater or the fan.
 | Screen | What it is for |
 |---|---|
 | **Boot** | splash, firmware version, 3 s timer |
-| **Dashboard** | live values: temperature + target, RoR, duty `commanded/applied`, stage + method, session time, profile, `temp/colour/gas` quality, endpoint banner, link state |
-| **Control** | bean/roast profile picker, stage confirmation, control mode (MANUAL / AUTOMATIC), automatic target ±1/±10 °C, manual duty slider, START / STOP & COOL |
+| **Dashboard** | live values: temperature + target, RoR, applied duty, stage (confirmed/estimated), session time, profile, `temp/colour/gas` quality, raw sensor channels, endpoint banner, link state |
+| **Control** | bean/roast profile picker, stage confirmation, control mode (MANUAL / AUTOMATIC), automatic target ±1/±10 °C, manual duty slider, START / STOP |
 | **Curves** (analytics) | live charts: temperature + target, RoR, colour (clear channel), gas |
 | **Diagnostics** (diag) | link state, pairing, self/peer MAC, frame age, sensor quality, **ACTIVE FAULTS**, **LATCHED FAULTS**, controller event log, RESET FAULTS |
 
 The **bottom bar** on the dashboard is always present during a session:
-`START`, `HOLD`/`RESUME`, `STOP & COOL`, and `E-STOP` — the machine-stopping
-actions are one tap away from anywhere (REQ-GUI-010).
+`START`, `HOLD`/`RESUME`, and `STOP` — the machine-stopping action is one tap
+away from anywhere (REQ-GUI-010). The 220 V emergency stop is a separate,
+physical switch; there is no panel E-STOP button.
 
 ## 3. Before every roast (pre-flight)
 
@@ -87,15 +88,17 @@ actions are one tap away from anywhere (REQ-GUI-010).
   point from the temperature history). Everything else is yours: pick the stage
   on the Control screen and press **CONFIRM**. First and second crack should
   always be confirmed by an operator — the acoustic path is disabled by default.
-* The stage line shows `method · confirmed/estimated`. Never quote an estimate
-  as an observation.
+* The stage card shows the stage name and `confirmed` or `estimated`. Never
+  quote an estimate as an observation; the method behind it is in the event log.
 * **HOLD** sets duty to 0 % while monitoring and the fan continue; **RESUME**
   returns to the previous mode with a clean controller state.
-* **STOP & COOL** ends the roast: heater off, fan at full. Cooling never stops
-  because you stopped roasting.
-* **E-STOP** removes heater authority immediately and latches the fault. It
-  cannot be released while the batch is hot. The physical E-stop switch behaves
-  the same way. Do not use either as a routine stop.
+* **STOP** ends the roast: heater off, fan at full. The session clock freezes at
+  the moment you press STOP, so it keeps showing the roast duration while the
+  beans cool; cooling time is separate and is not added to it. Cooling never
+  stops because you stopped roasting.
+* Use the **physical 220 V emergency stop** if there is any doubt about the
+  heater. It removes power independently of the panel; the firmware E-stop
+  input (`CMD,ESTOP`) remains available for testing but is not a panel button.
 * If the temperature probe fails, the heater drops **on the controller**, the
   session is aborted to cooling, and an event is pushed to the panel. Heating
   does not resume by itself when the probe comes back — a fresh START is needed.

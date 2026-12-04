@@ -67,7 +67,7 @@ Codes as they appear on the panel (fault bits, `LinkFrames.h`) and on serial
 | `LOCAL_OVER_TEMP` / `F_LOCAL_OVERTEMP` | firmware backstop (`CONF.h` `LOCAL_MAX_TEMP_C`) | heater off; clears on hysteresis; investigate |
 | `ROR_RUNAWAY` / `F_ROR_RUNAWAY` | RoR above `GEN_MAX_ROR_CPM` for 3 consecutive sensor ticks | **latched**; verify the threshold against a real roast before relying on it |
 | `ESTOP_INPUT` / `F_ESTOP` | physical E-stop held | release the switch, then RESET; refused while hot |
-| operator E-stop (panel button or `CMD,ESTOP`) | software E-stop latched | same: clear the hazard, wait for cool, then reset |
+| operator E-stop (panel command `CMD,ESTOP`) | software E-stop latched | same: clear the hazard, wait for cool, then reset |
 | `F_HMI_LINK_LOST` | no panel frame for 5 s | check the panel power and the peer MAC; heater authority was removed |
 | `HOST_TIMEOUT` / `F_HOST_TIMEOUT` | no recognized serial command for 3 s after a host was live | re-attach and re-send a command |
 | `ESTOP_STILL_ACTIVE` | reset attempted while the E-stop input is still held | release the switch |
@@ -99,8 +99,8 @@ need RESET FAULTS while the batch is cool; the refusal reason is shown.
 
 ## 7. When in doubt
 
-1. Stop the roast (**STOP & COOL**), or **E-STOP** if there is any doubt about
-   the heater.
+1. Stop the roast (**STOP**), or use the **physical E-stop** if there is any
+   doubt about the heater.
 2. Read the fault list on the Diagnostics screen and locate it in §4.
 3. Copy the event list and take photographs — **they are the only evidence you
    will get**; nothing is persisted.

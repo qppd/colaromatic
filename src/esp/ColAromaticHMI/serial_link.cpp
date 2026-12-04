@@ -283,7 +283,6 @@ bool hmiCmdStart() {
 bool hmiCmdHold() { return linkSendCmd(OP_HOLD, 0, 0); }
 bool hmiCmdResume() { return linkSendCmd(OP_RESUME, 0, 0); }
 bool hmiCmdCool() { return linkSendCmd(OP_COOL, 0, 0); }
-bool hmiCmdEstop() { return linkSendCmd(OP_ESTOP, 0, 0); }
 bool hmiCmdReset() { return linkSendCmd(OP_RESET, 0, 0); }
 bool hmiCmdSetDuty(uint8_t pct) { return linkSendCmd(OP_SET_DUTY, pct, 0); }
 bool hmiCmdSetMode(uint8_t mode) { return linkSendCmd(OP_SET_MODE, mode, 0); }

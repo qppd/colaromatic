@@ -93,6 +93,9 @@ void hmiSetManualDuty(uint8_t pct);
 /* --- text helpers, shared by the screens ------------------------------- */
 const char *hmiRoastStateText(uint8_t s);
 const char *hmiStageText(uint8_t s);
+/* Compact stage name for the dashboard cards (the full name does not fit a
+   quarter-width card). */
+const char *hmiStageShortText(uint8_t s);
 const char *hmiStageMethodText(uint8_t m);
 const char *hmiModeText(uint8_t m);
 const char *hmiTempQualityText(uint8_t q);

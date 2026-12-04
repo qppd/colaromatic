@@ -139,6 +139,7 @@ class RoastControl {
   bool _hold = false;
   bool _endpointPending = false;
   uint32_t _sessionStartMs = 0;
+  uint32_t _sessionEndMs = 0;   // stop/cool instant; 0 while the roast runs
   uint32_t _coolingStartMs = 0;
   bool _coolingTempOk = false;
   uint32_t _lastSensorMs = 0;

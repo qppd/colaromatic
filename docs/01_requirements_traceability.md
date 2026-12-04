@@ -145,7 +145,7 @@ in docs/17 §3. No firmware in this repository has been flashed or run.
 | REQ-GUI-007 | Completion reports the session summary | §13.4 | `alert_popup.cpp` | Colour, gas, temperature, RoR, duration, profile, reason | `PARTIAL` — session time only; the rest of the summary needs the recorder |
 | REQ-GUI-008 | Export actions available from the GUI and the API | §13.3, §15.3 | — | Downloads return logged data unchanged | `NOT-IMPLEMENTED` |
 | REQ-GUI-009 | The GUI runs on the actual HMI | §13 | `src/esp/HMI/` | HMI protocol confirmed; GUI deployed | `PENDING-HW` — the panel firmware is written and statically checked, but has never been compiled or flashed, and `esp_panel_board_custom_conf.h` is still the 7″ reference board configuration |
-| REQ-GUI-010 | Operations that stop the machine are reachable in one tap | §13.2 | `dashboard_screen.cpp`, `control_screen.cpp` | E-stop and STOP & COOL always available while a session is live | `CODE` |
+| REQ-GUI-010 | Operations that stop the machine are reachable in one tap | §13.2 | `dashboard_screen.cpp`, `control_screen.cpp` | STOP always available while a session is live; the 220 V E-stop is a physical switch | `CODE` |
 
 ## J. Data and export
 
@@ -168,7 +168,7 @@ in docs/17 §3. No firmware in this repository has been flashed or run.
 | REQ-SAFE-004 | Probe disconnection or implausible value → defined safe state | §16 | `HeaterSafety`, `ColAromatic.ino` | Heater off, session aborted, cooling started | `CODE` |
 | REQ-SAFE-005 | Rate-of-rise runaway detection | §16 | `RoastControl`, `HeaterSafety::latchRunaway` | Latched after 3 consecutive evaluations | `CODE` (threshold `REQUIRES-APPROVAL`) |
 | REQ-SAFE-006 | Link failure → defined behaviour | §16 | `HeaterSafety` (both watchdogs) | Heater off after silence; start refused | `CODE` — 5 s without a panel frame, 3 s without a recognised serial frame |
-| REQ-SAFE-007 | E-stop handled safely and latched | §16 | `HeaterSafety::engageEstop`, panel E-STOP button | Heater off; release gated on a cool batch | `CODE` |
+| REQ-SAFE-007 | E-stop handled safely and latched | §16 | `HeaterSafety::engageEstop`, physical E-stop input | Heater off; release gated on a cool batch | `CODE` |
 | REQ-SAFE-008 | Fuse, grounding, isolation, strain relief, high-temperature wiring | §16 | — | Electrical review signed off | `PENDING-HW` |
 | REQ-SAFE-009 | Startup and shutdown sequences defined | §16 | `setup()`, `HeaterSafety::begin` | Heater off at boot and at the end of every path | `CODE` |
 | REQ-SAFE-010 | Gas-safety architecture if a gas roaster is used | §16 | — | Separate reviewed design | `N/A` — electric baseline |

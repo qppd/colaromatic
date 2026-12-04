@@ -166,6 +166,20 @@ const char *hmiStageText(uint8_t s) {
   }
 }
 
+const char *hmiStageShortText(uint8_t s) {
+  switch (s) {
+    case STAGE_CHARGE: return "CHARGE";
+    case STAGE_TURNING_POINT: return "TURN";
+    case STAGE_COLOR_CHANGE: return "COLOUR";
+    case STAGE_FIRST_CRACK: return "1ST CRACK";
+    case STAGE_MEDIUM_ROAST: return "MEDIUM";
+    case STAGE_SECOND_CRACK: return "2ND CRACK";
+    case STAGE_DARK_ROAST: return "DARK";
+    case STAGE_DONE: return "DONE";
+    default: return "?";
+  }
+}
+
 const char *hmiStageMethodText(uint8_t m) {
   switch (m) {
     case METHOD_OPERATOR: return "operator";

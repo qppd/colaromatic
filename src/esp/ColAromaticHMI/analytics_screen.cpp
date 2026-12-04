@@ -18,6 +18,7 @@
 
 #include "hmi_data.h"
 #include "screen_manager.h"
+#include "ui_format.h"
 #include "ui_styles.h"
 #include "ui_theme.h"
 
@@ -202,39 +203,42 @@ void updateAnalyticsScreen() {
   /* Current-value readouts follow the telemetry even between samples. */
   if (lv_obj_is_valid(tempCurLabel)) {
     if (connected && st.tempC10 != INT16_MIN) {
-      lv_label_set_text_fmt(tempCurLabel, "%.1f",
-                            (double)(st.tempC10 / 10.0f));
+      char buf[20];
+      uiFmtTenths(buf, sizeof(buf), st.tempC10, false, "");
+      lv_label_set_text(tempCurLabel, buf);
     } else {
       lv_label_set_text(tempCurLabel, "--");
     }
   }
   if (lv_obj_is_valid(targetCurLabel)) {
     if (connected && st.setpointC10 != INT16_MIN) {
-      lv_label_set_text_fmt(targetCurLabel, "target %.1f",
-                            (double)(st.setpointC10 / 10.0f));
+      char num[20];
+      char buf[32];
+      uiFmtTenths(num, sizeof(num), st.setpointC10, false, "");
+      snprintf(buf, sizeof(buf), "target %s", num);
+      lv_label_set_text(targetCurLabel, buf);
     } else {
       lv_label_set_text(targetCurLabel, "target --");
     }
   }
   if (lv_obj_is_valid(rorCurLabel)) {
     if (connected && st.rorCpm10 != INT16_MIN) {
-      lv_label_set_text_fmt(rorCurLabel, "%+.1f",
-                            (double)(st.rorCpm10 / 10.0f));
+      char buf[20];
+      uiFmtTenths(buf, sizeof(buf), st.rorCpm10, true, "");
+      lv_label_set_text(rorCurLabel, buf);
     } else {
       lv_label_set_text(rorCurLabel, "--");
     }
   }
   if (lv_obj_is_valid(colorCurLabel)) {
-    lv_label_set_text_fmt(colorCurLabel, "%lu",
-                          (unsigned long)st.clearHz);
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%lu", (unsigned long)st.clearHz);
+    lv_label_set_text(colorCurLabel, buf);
   }
   if (lv_obj_is_valid(gasCurLabel)) {
-    if (connected && st.gasOhmMilli > 0) {
-      lv_label_set_text_fmt(gasCurLabel, "%.1f",
-                            (double)(st.gasOhmMilli / 1.0e6f));
-    } else {
-      lv_label_set_text(gasCurLabel, "n/a");
-    }
+    char buf[20];
+    uiFmtGasKOhm(buf, sizeof(buf), st.gasOhmMilli, "");
+    lv_label_set_text(gasCurLabel, connected ? buf : "n/a");
   }
 
   /* One point per CHART_SAMPLE_MS, and only from a fresh frame. */
@@ -259,9 +263,10 @@ void updateAnalyticsScreen() {
   lv_chart_set_next_value(rorChart, rorSeries, ror);
   lv_chart_set_next_value(colorChart, colorSeries, (lv_coord_t)st.clearHz);
 
-  /* Gas spans decades, so the axis follows the reading (floor 100 kOhm). */
+  /* Gas spans decades, so the axis follows the reading (floor 100 kOhm).
+     Integer math throughout: kOhm = gasOhmMilli / 1000000. */
   lv_coord_t gasK = (st.gasOhmMilli > 0)
-                        ? (lv_coord_t)(st.gasOhmMilli / 1.0e6f)
+                        ? (lv_coord_t)(st.gasOhmMilli / 1000000L)
                         : 0;
   if (gasK < 0) gasK = 0;
   lv_coord_t maxK = gasK * 2;

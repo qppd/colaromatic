@@ -142,7 +142,7 @@ client for `LinkFrames.h`, connected to the controller by a plain ASCII UART.
 | `ColAromaticHMI.ino` | `setup()`/`loop()`: display, LVGL, one UI timer |
 | `serial_link.h/.cpp` | UART transport, beacons, command wrappers (ASCII lines) |
 | `hmi_data.h/.cpp` | locked copy of the controller telemetry, event log, text tables |
-| `screen_manager.h/.cpp` | screen lifecycle (screens are deleted when left) |
+| `screen_manager.h/.cpp` | screen lifecycle: the outgoing screen is deleted before the incoming one is built, so two full screens never share the 48 kB LVGL heap |
 | `boot_screen.*` | splash with the UART port and the link state |
 | `dashboard_screen.*` | gauge, RoR, duty, stage, session timer, one-tap actions |
 | `control_screen.*` | profile, mode, setpoint, manual duty, fan, stage confirm |
@@ -191,6 +191,12 @@ deliberate.
 * **esp_panel** board support (provides `esp_display_panel.hpp`).
 * `lv_conf.h` must enable Montserrat 16/20/24/30/36/48 — the theme uses all
   six sizes.
+* The panel library's `lv_conf.h` uses the built-in LVGL allocator with a
+  48 kB pool (`LV_MEM_CUSTOM 0`, `LV_MEM_SIZE 48 kB`) and has
+  `LV_SPRINTF_USE_FLOAT 0`. Do not create a second screen while the old one is
+  still alive, and do not pass `%f` to `lv_label_set_text_fmt`; it prints no
+  number. The firmware uses fixed-point helpers in `ui_format.h` and frees the
+  old screen before building the next one (see `screen_manager.cpp`).
 
 ### Not verified
 
