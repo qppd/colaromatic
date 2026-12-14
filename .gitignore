@@ -24,3 +24,7 @@ Thumbs.db
 # Contract material (client paperwork)
 docs/contract/
 *.pdf
+
+# 3D model and slicer files in model folders
+**/model/**/*.stl
+**/model/**/*.gcode
