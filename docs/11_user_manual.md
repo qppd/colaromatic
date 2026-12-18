@@ -110,11 +110,13 @@ mode they have no effect on the heater: duty always comes from the profile row.
 * **HOLD** sets duty to 0 % while monitoring and the 37 rpm D8 roasting-drum
   DC motor continues mixing; **RESUME** returns to the previous mode with a
   clean controller state.
-* **STOP** ends the roast: heater off, D8 drum relay stays on through cooling
-  so the beans keep mixing, then switches off when cooling completes. The
-  session clock freezes at the moment you press STOP, so it keeps showing the
-  roast duration while the beans cool; cooling time is separate and is not
-  added to it. Cooling never stops because you stopped roasting.
+* **STOP** ends the roast **immediately** in the shipped timer demo mode: the
+  heater SSR duty and the 37 rpm D8 roasting-drum relay both turn off at once
+  and the session goes straight to `DONE`, so the dashboard **START** button
+  reappears right away and you can start the next batch. The session clock
+  freezes at the moment you press STOP, so it keeps showing the roast duration.
+  (The old behaviour — drum kept mixing through a fixed cool-down — only
+  happens on the sensor-engine build, `GEN_TIMER_ROAST_DEMO = 0`.)
 * Use the **physical 220 V emergency stop** if there is any doubt about the
   heater. It removes power independently of the panel; the firmware E-stop
   input (`CMD,ESTOP`) remains available for testing but is not a panel button.

@@ -144,15 +144,19 @@ read straight from the roast clock (`now - sessionStart`):
 | `RoastControl::checkTimerStage()` | walks the six stage instants in order; each one at or past its time advances the stage with `METHOD_TIMER` |
 | `RoastControl::checkTimerEndpoint()` | past `dropS` it calls `beginCooling()` — the timer demo has no pending-endpoint confirmation |
 | `RoastControl::timerDuty()` | picks `earlyDutyPct` under 45 % of `dropS`, `midDutyPct` to 75 %, `developmentDutyPct` above; a non-zero operator manual duty only lowers the result |
+| `RoastControl::cool()` | operator STOP in demo mode ends the session **immediately** to `DONE` (no fixed cool-down), so the dashboard START button reappears at once and the `.ino` loop explicitly zeroes the heater duty and drum relay |
 
 Sensors still run: `RoastControl::onSensorTick` keeps the RoR/runaway check, and
 telemetry still carries temperature, colour score and gas resistance so the
 dashboard and Curves stay live. They are display-only by design. Tuning a roast
 means editing the row, not the code.
 
-* **Cooling is never skipped.** Ending a roast removes the heater and runs the
-  roasting-drum relay on through cooling; a safety trip stops the drum relay and
-  runs cooling without heat (REQ-GUI-005).
+* **The drum relay follows the operator and the safety latches only.** While a
+  session is live the 37 rpm drum mixes through `RUNNING`, `HOLD` and (on an
+  auto-end) the timer cool-down; the moment the session leaves the live state
+  — operator STOP, an auto-end, a trip or a lost link — the `.ino` loop turns
+  the drum relay **and** the heater duty off explicitly, so the panel's STOP
+  button always leaves the machine fully off.
 * Endpoint: maximum duration ends the run immediately; every other criterion
   raises a **pending endpoint** that the operator must confirm (REQ-STAGE-007).
 * `DONE` raises the completion popup only after the stopping conditions are met

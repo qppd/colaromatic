@@ -640,9 +640,31 @@ uint8_t RoastControl::cool(const char *&text, const char *status) {
     text = "NO_ACTIVE_SESSION";
     return ACK_STATE;
   }
+#if GEN_TIMER_ROAST_DEMO
+  /* In timer demo mode, operator STOP immediately ends the session so the
+     START button reappears and the machine is fully off. The fixed cooling
+     duration is only used by the auto-drop timer endpoint. */
+  const uint32_t nowMs = _nowMs;
+  const float elapsedS = (float)(nowMs - _sessionStartMs) / 1000.0f;
+  _state = ROAST_DONE;
+  _sessionEndMs = nowMs;
+  _stage = STAGE_DONE;
+  _stageMethod = METHOD_TIMER;
+  _stageConfirmed = true;
+  _dutyCmd = 0.0f;
+  _dutyApp = 0.0f;
+  _hold = false;
+  _endpointPending = false;
+  copyText(_endReason, sizeof(_endReason), "operator_stop");
+  _endStatus = 1;  // stopped
+  pushEvent(EV_SESSION_END, 0, _endStatus, (uint16_t)elapsedS, _endReason);
+  text = "OK";
+  return ACK_OK;
+#else
   beginCooling(_nowMs, "operator_stop", status ? status : "stopped");
   text = "OK";
   return ACK_OK;
+#endif
 }
 
 uint8_t RoastControl::setDuty(uint8_t pct, const char *&text) {

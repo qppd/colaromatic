@@ -756,11 +756,18 @@ void loop() {
                           heaterSafety.latchedFaults() == 0;
     heaterSafety.setDrumRelay(drumSafe && GEN_ROAST_DRUM_ON != 0);
   } else if (sessionWasLive) {
-    /* Session just finished (cooling complete): drum relay off, heater 0. */
+    /* Transitioned out of a live session this pass: explicitly drop both the
+       heater SSR duty and the drum relay so the machine is fully off. The
+       heater duty was being written every loop while live, so it must be
+       zeroed on the way out; the drum relay was written on every live pass
+       too. */
+    heaterSafety.setDutyRequest(0.0f);
     heaterSafety.setDrumRelay(false);
   } else if (heaterSafety.latchedFaults() != 0 ||
              !heaterSafety.linkAlive(now)) {
-    /* Manual drum-relay tests are idle-only: drop on a latch or quiet links. */
+    /* Idle and quiet: the idle-only manual drum test drops on a latch or
+       when both links go quiet. This does NOT touch the idle manual heater
+       test (OP_SET_HEATER_RELAY) so it can still be used for commissioning. */
     heaterSafety.setDrumRelay(false);
   }
   sessionWasLive = live;
