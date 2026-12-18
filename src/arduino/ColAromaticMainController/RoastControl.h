@@ -129,7 +129,7 @@ class RoastControl {
   float dutyCeiling() const;
   float shapeDuty(float requested) const;
 #if GEN_TIMER_ROAST_DEMO
-  float timerDuty(float elapsedS) const;
+  float timerTargetC(float elapsedS) const;
 #endif
   void updateTemperature(const Sample &sample);
   void updateRoR(uint32_t nowMs);

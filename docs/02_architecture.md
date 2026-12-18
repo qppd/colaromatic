@@ -62,14 +62,14 @@ that replaced it.
   REQ-FW-006).
 * **Profiles are data.** 12 combinations of bean variety × roast level live in
   `GenProfiles.h`; the control law is one implementation (REQ-PROF-001).
-* **The shipped control law is a timer schedule, not a feedback loop.** With
-  `GEN_TIMER_ROAST_DEMO = 1` (`GenConfig.h`) the profile selects a row of
-  `GenTimerProfiles.h`, and that row supplies the stage instants, the heater
-  duty bands, the drop and the cooling time. Colour, gas and acoustic sensors
-  keep sampling and reporting but never write to the heater command. The
-  colour→setpoint→PID chain (`ColorSetpoint`, `Pid`) is still compiled behind
-  `GEN_TIMER_ROAST_DEMO = 0`, and is the path the requirement set targets; it is
-  documented in docs/06 and is **not** what runs today.
+* **The shipped control law is a timer-driven, PID-closed-loop engine.** With
+  `GEN_TIMER_ROAST_DEMO = 1` (`GenConfig.h`) the profile timer supplies a target
+  temperature per roast phase; the colour, gas and acoustic sensors keep
+  sampling and reporting, but they never set the target. The PID closes the
+  loop on the thermocouple to hold the bean temperature at the target. The
+  original colour→setpoint→PID chain (`ColorSetpoint`, `Pid`) is still
+  compiled behind `GEN_TIMER_ROAST_DEMO = 0`; it is documented in docs/06
+  and is **not** what runs today.
 
 ## 2. Data flow of one control tick
 
@@ -128,10 +128,11 @@ IDLE ──start──► RUNNING ──hold──► HOLD ──resume──►
 * `RUNNING` may be `MODE_MANUAL` (fixed duty) or `MODE_AUTO` (two-loop). A live
   session fixes both the mode and the profile: changing either is refused
   (REQ-CTRL-005). **In the shipped timer demo mode (`GEN_TIMER_ROAST_DEMO = 1`)
-  the mode field is inert** — `RoastControl::onControlTick` calls `timerDuty()`
-  regardless of `_mode`, and `RoastControl::start` skips the `autoEligible`
-  gate. The mode still round-trips over the link so the panel's picker behaves,
-  and it becomes live again the moment the switch is set to 0.
+  the mode field is inert** — `RoastControl::onControlTick` calls
+  `timerTargetC()` and the PID for the heater regardless of `_mode`, and
+  `RoastControl::start` skips the `autoEligible` gate. The mode still round-trips
+  over the link so the panel's picker behaves, and it becomes live again the
+  moment the switch is set to 0.
 
 ### 3A. Timer roast demo mode
 
@@ -143,13 +144,16 @@ read straight from the roast clock (`now - sessionStart`):
 |---|---|
 | `RoastControl::checkTimerStage()` | walks the six stage instants in order; each one at or past its time advances the stage with `METHOD_TIMER` |
 | `RoastControl::checkTimerEndpoint()` | past `dropS` it calls `beginCooling()` — the timer demo has no pending-endpoint confirmation |
-| `RoastControl::timerDuty()` | picks `earlyDutyPct` under 45 % of `dropS`, `midDutyPct` to 75 %, `developmentDutyPct` above; a non-zero operator manual duty only lowers the result |
+| `RoastControl::timerTargetC()` | returns the **target temperature** for the current phase: `earlyTargetC` under 45 % of `dropS`, `midTargetC` to 75 %, `developmentTargetC` above. The PID then closes the loop on the thermocouple to hold that target |
 | `RoastControl::cool()` | operator STOP in demo mode ends the session **immediately** to `DONE` (no fixed cool-down), so the dashboard START button reappears at once and the `.ino` loop explicitly zeroes the heater duty and drum relay |
 
-Sensors still run: `RoastControl::onSensorTick` keeps the RoR/runaway check, and
-telemetry still carries temperature, colour score and gas resistance so the
-dashboard and Curves stay live. They are display-only by design. Tuning a roast
-means editing the row, not the code.
+The heater is **PID-closed-loop on the thermocouple**: the timer picks a target
+temperature per phase, and the existing `Pid` class (parallel form, derivative
+on measurement, anti-windup) commands the SSR duty to reach it. The operator's
+manual duty slider, when non-zero, only *lowers* the PID ceiling — it slows a
+batch without changing the target. Colour, gas and acoustic sensors keep
+reporting to the dashboard and Curves, but they do not set the target. Tuning
+a roast means editing the row in `GenTimerProfiles.h`, not the code.
 
 * **The drum relay follows the operator and the safety latches only.** While a
   session is live the 37 rpm drum mixes through `RUNNING`, `HOLD` and (on an

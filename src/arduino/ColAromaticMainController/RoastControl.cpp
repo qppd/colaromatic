@@ -349,25 +349,24 @@ float RoastControl::targetAt(float elapsedS) const {
 }
 
 #if GEN_TIMER_ROAST_DEMO
-/* Profile timer duty. Early = drying, mid = browning/first crack, development =
-   after first crack. A non-zero operator manual duty only lowers the profile
-   value, so the panel can slow a batch without removing the timer schedule. */
-float RoastControl::timerDuty(float elapsedS) const {
-  if (_profileIdx >= GEN_PROFILE_COUNT) return _manualDuty;
+/* Profile timer target temperature. Each phase supplies the target °C the
+   PID should hold the bean/drum temperature at: early = drying, mid =
+   browning/first crack, development = after first crack. The PID closes the
+   loop on the thermocouple to reach it; the operator's manual duty, when
+   non-zero, only lowers the PID ceiling so the batch can be slowed without
+   changing the target. */
+float RoastControl::timerTargetC(float elapsedS) const {
+  if (_profileIdx >= GEN_PROFILE_COUNT) return _setpointC;
   const GenTimerProfile &t = GEN_TIMER_PROFILES[_profileIdx];
   const float total = (float)t.dropS;
   const float frac = (total > 0.0f) ? (elapsedS / total) : 1.0f;
 
-  float pct;
   if (frac < 0.45f) {
-    pct = (float)t.earlyDutyPct;
+    return (float)t.earlyTargetC;
   } else if (frac < 0.75f) {
-    pct = (float)t.midDutyPct;
-  } else {
-    pct = (float)t.developmentDutyPct;
+    return (float)t.midTargetC;
   }
-  if (_manualDuty > 0.0f && _manualDuty < pct) pct = _manualDuty;
-  return pct;
+  return (float)t.developmentTargetC;
 }
 #endif  // GEN_TIMER_ROAST_DEMO
 
@@ -432,17 +431,22 @@ void RoastControl::onControlTick(const Sample &sample, float dtS) {
   float duty = 0.0f;
 
 #if GEN_TIMER_ROAST_DEMO
-  /* Demo timer mode: no colour loop and no PID. The profile timer supplies the
-     duty, and the operator's manual duty can only cap it. Sensors are still
-     sampled/reported, but are not in this control path. */
-  (void)sample;
-  (void)dtS;
+  /* Demo timer mode: the roast STAGES and drop are still driven by the
+     profile timer, but the HEATER is closed-loop. The current timer phase
+     supplies a target temperature (timerTargetC), and the PID drives the
+     heater duty to hold the thermocouple at that target. The operator's
+     manual duty, when non-zero, only lowers the PID ceiling so a batch can be
+     slowed without changing the target. Sensors are no longer display-only:
+     the temperature is the PID's input. */
   const float elapsedS = (float)(_nowMs - _sessionStartMs) / 1000.0f;
-  _targetC = NAN;       // dashboard keeps showing the operator setpoint
+  const float target = timerTargetC(elapsedS);
+  _targetC = target;        // dashboard target readout shows the live target
   _colorTarget = false;
   _colorError = NAN;
-  _pid.reset(_filtC);
-  duty = timerDuty(elapsedS);
+  float cap = dutyCeiling();
+  if (_manualDuty > 0.0f && _manualDuty < cap) cap = _manualDuty;
+  _pid.setLimits(0.0f, cap);
+  duty = _pid.compute(target, _filtC, dtS);
 #else
   if (_mode == MODE_AUTO) {
     const float elapsedS = (float)(_nowMs - _sessionStartMs) / 1000.0f;

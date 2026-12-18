@@ -58,10 +58,11 @@ physical switch; there is no panel E-STOP button.
    this repository (docs/07), so colour is a trend, never a measurement.
 5. **Profile.** Every shipped profile is `PROVISIONAL`, and the firmware ships
    in **timer roast mode** (`GEN_TIMER_ROAST_DEMO = 1`): the bean/roast profile
-   selects a row from `GenTimerProfiles.h` and that table alone drives the
-   stages, the heater duty and the drop. The colour, gas and acoustic sensors
-   keep reporting on the dashboard and Curves, but they do **not** decide
-   anything. See §4.
+   selects a row from `GenTimerProfiles.h` and that table drives the stage
+   timings, the per-phase **target temperature** and the drop. The heater is
+   closed-loop — the PID drives the SSR duty to hold the bean temperature at
+   the target for the current phase. The colour, gas and acoustic sensors keep
+   reporting on the dashboard and Curves but do not set the target. See §4.
 6. **Recording.** There is none. No SD card, no session file — whatever you see
    on Curves is lost when the panel powers off (docs/01 §J). Photograph the
    screens if you need evidence.
@@ -75,18 +76,20 @@ row of `GenTimerProfiles.h` (see docs/02 §3A), and that row fixes everything:
 |---|---|
 | `turningPointS`, `colourChangeS`, `firstCrackS`, `mediumRoastS`, `secondCrackS`, `darkRoastS` | the instant, in seconds from START, at which each stage is entered. A `0` skips that stage |
 | `dropS` | roast end — the controller goes to COOLING by itself, no operator confirmation |
-| `earlyDutyPct`, `midDutyPct`, `developmentDutyPct` | the heater duty before 45 % of the roast, from 45 % to 75 %, and after 75 % |
+| `earlyTargetC`, `midTargetC`, `developmentTargetC` | the **target bean temperature** (°C) before 45 % of the roast, from 45 % to 75 %, and after 75 %. The PID holds the thermocouple at the target for the active phase |
 | `coolingS` | how long cooling runs |
 
-The stage card on the dashboard shows the stage name with `timer` underneath, so
-it is always clear the engine is running on the clock and not on a sensor.
+The heater is closed-loop: the PID drives the SSR duty to hold the bean
+temperature at the target for the current phase. The stage card on the dashboard
+shows the stage name with `timer` underneath, so it is always clear the stage
+advances on the clock, while the temperature is held by the PID.
 
 1. Open **Control** and pick a bean/roast combination from the profile grid; the
    `current:` line confirms what is loaded. The profile is the only choice that
    changes the roast.
 2. Optionally move the **duty cap** slider. A non-zero value only *lowers* the
-   profile's own duty — it can slow a batch down but can never raise the
-   schedule. Leave it at 0 to let the profile run as written.
+   PID ceiling — it slows a batch down but can never change the target
+   temperature. Leave it at 0 to let the profile run as written.
 3. Press **START**. If the controller refuses, the reason appears immediately as
    a popup — see §7.
 4. The profile is now **fixed for the life of the session**; changing it is
@@ -94,7 +97,8 @@ it is always clear the engine is running on the clock and not on a sensor.
 
 The **MANUAL / AUTOMATIC** buttons are still on the Control screen because the
 sensor engine (`GEN_TIMER_ROAST_DEMO = 0` in `GenConfig.h`) uses them. In timer
-mode they have no effect on the heater: duty always comes from the profile row.
+mode they have no effect on the heater: the target always comes from the profile
+row and the PID always closes the loop on the thermocouple.
 
 ## 5. During the roast
 

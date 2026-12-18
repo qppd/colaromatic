@@ -101,11 +101,15 @@ live in `CONF.h`.
   control out of the box. This gate is compiled out entirely in timer demo mode
   (`GEN_TIMER_ROAST_DEMO = 1`), where automatic is not an option anyway because
   the timer schedule owns the heater.
-* **The shipped control law is an open-loop timer schedule**
-  (`GenTimerProfiles.h`). It tracks no measurement, so it cannot correct for a
-  cold room, a wet batch, a low mains voltage or a worn drum. The stage times and
-  heater percentages in it are engineering placeholders — they were not derived
-  from roast trials in this repository and must be tuned per machine.
+* **The shipped timer demo control law is PID-closed-loop on a target
+  temperature** (`GenTimerProfiles.h`). The timer picks a target temperature
+  per phase, and the PID drives the SSR duty to hold the thermocouple at that
+  target. The PID gains (`PID_KP=1.5`, `PID_KI=0.03`, `PID_KD=0` in `CONF.h`)
+  are engineering placeholders and have never been tuned against real
+  roasts. The duty ceiling (30 % while `GEN_DUTY_CEILING_PCT` is in
+  effect) caps the PID output, so in a cold room the PID may saturate at the
+  ceiling and not reach the target temperature — the target is a goal, not a
+  guarantee.
 * The colour surface is continuous and monotone (reproduced numerically from its
   tables), but it has never executed on a board; the PID has only been reasoned
   through, never simulated.

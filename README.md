@@ -18,7 +18,7 @@ src/esp/ColAromatic/   Main controller firmware (ESP32 38-pin)
   PINS.h               GPIO pin assignments (single source of truth)
   CONF.h               Firmware timing/threshold constants
   GenConfig.h          timing/threshold table (formerly generated; now hand-maintained)
-  GenTimerProfiles.h   per-profile timer schedule for the demo roast mode
+  GenTimerProfiles.h   per-profile timer targets (stages + target °C) for the demo roast mode
   GenFuzzy.h           fuzzy rule table (formerly generated; now hand-maintained)
   GenProfiles.h        12 roast profiles (formerly generated; now hand-maintained)
   HeaterSafety.*       heater SSR + active-low D8 roasting-drum relay, E-stop, watchdogs, latches
@@ -108,13 +108,15 @@ See [docs/05_serial_protocol.md](docs/05_serial_protocol.md) for frame formats.
 PROVISIONAL FIRMWARE. Thresholds are engineering placeholders requiring
 calibration on real hardware. No heating element has been energized in testing.
 
-**Control law in the shipped build: timer schedule.** `GenConfig.h` sets
-`GEN_TIMER_ROAST_DEMO = 1`, so each bean/roast profile drives a fixed timeline
-from `GenTimerProfiles.h` — stage instants, heater duty bands, drop and cooling.
-The colour/gas/acoustic sensors still report to the dashboard and Curves but do
-not steer the heater. The colour→setpoint→PID engine (`ColorSetpoint`, `Pid`,
-`GenFuzzy.h`) is compiled only when that switch is 0, and is unvalidated in
-either case (docs/02 §3A, docs/06).
+**Control law in the shipped build: timer-driven, PID-closed-loop.** `GenConfig.h`
+sets `GEN_TIMER_ROAST_DEMO = 1`, so each bean/roast profile drives a fixed
+timeline from `GenTimerProfiles.h` — stage instants, a **target temperature per
+phase**, drop and cooling. The heater is closed-loop: the `Pid` class drives the
+SSR duty to hold the thermocouple at the target for the active phase. The
+colour/gas/acoustic sensors still report to the dashboard and Curves but do not
+set the target. The colour→setpoint→PID engine (`ColorSetpoint`, `GenFuzzy.h`)
+is compiled only when that switch is 0, and is unvalidated in either case
+(docs/02 §3A, docs/06).
 
 ## Documentation
 
