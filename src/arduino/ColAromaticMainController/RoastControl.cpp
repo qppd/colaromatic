@@ -6,6 +6,20 @@
 #include "ColorSetpoint.h"
 #include "GenTimerProfiles.h"
 
+#if GEN_TIMER_ROAST_DEMO
+#include <PID_v1.h>
+
+/* Timer demo heater: closed-loop PID on the thermocouple, in the style of the
+   working PID projects (global object + global input/output/setpoint doubles,
+   DIRECT action so a positive temperature error raises the heater duty).
+   Gains come from CONF.h (PID_KP/KI/KD). */
+static double heaterPidInput = 0.0;    /* filtered bean temp, °C  */
+static double heaterPidOutput = 0.0;    /* SSR duty request, %     */
+static double heaterPidSetpoint = 0.0;  /* timer phase target, °C  */
+static PID heaterPid(&heaterPidInput, &heaterPidOutput, &heaterPidSetpoint,
+                     PID_KP, PID_KI, PID_KD, DIRECT);
+#endif  // GEN_TIMER_ROAST_DEMO
+
 /* ------------------------------------------------------------------ text */
 
 void RoastControl::copyText(char *dst, size_t n, const char *src) {
@@ -64,6 +78,15 @@ void RoastControl::begin() {
   _evHead = 0;
   _evCount = 0;
   _pid.begin(PID_KP, PID_KI, PID_KD, 0.0f, GEN_DUTY_CEILING_PCT);
+#if GEN_TIMER_ROAST_DEMO
+  /* PID_v1 library: sample time = the control period so integral/derivative
+     are properly scaled. Start in MANUAL so the heater is off until the
+     first START enables it. Gains/tunings come from CONF.h. */
+  heaterPid.SetSampleTime((int)GEN_CONTROL_PERIOD_MS);
+  heaterPid.SetTunings(PID_KP, PID_KI, PID_KD);
+  heaterPid.SetOutputLimits(0.0, GEN_DUTY_CEILING_PCT);
+  heaterPid.SetMode(MANUAL);
+#endif
 }
 
 void RoastControl::service(const Sample &sample) {
@@ -368,6 +391,19 @@ float RoastControl::timerTargetC(float elapsedS) const {
   }
   return (float)t.developmentTargetC;
 }
+
+/* Clear the library PID's integral and output so a new session (or a resume
+   from HOLD / a setpoint change) starts bumpless instead of resuming a
+   windup integral built up in the previous regime. */
+void RoastControl::resetTimerPid() {
+  heaterPid.SetMode(MANUAL);
+  heaterPidOutput = 0.0;
+  if (isnan(_filtC)) {
+    heaterPidInput = 0.0;
+  } else {
+    heaterPidInput = (double)_filtC;
+  }
+}
 #endif  // GEN_TIMER_ROAST_DEMO
 
 float RoastControl::dutyCeiling() const { return _dutyCeiling; }
@@ -432,12 +468,11 @@ void RoastControl::onControlTick(const Sample &sample, float dtS) {
 
 #if GEN_TIMER_ROAST_DEMO
   /* Demo timer mode: the roast STAGES and drop are still driven by the
-     profile timer, but the HEATER is closed-loop. The current timer phase
-     supplies a target temperature (timerTargetC), and the PID drives the
-     heater duty to hold the thermocouple at that target. The operator's
-     manual duty, when non-zero, only lowers the PID ceiling so a batch can be
-     slowed without changing the target. Sensors are no longer display-only:
-     the temperature is the PID's input. */
+     profile timer, but the HEATER is closed-loop on the thermocouple via the
+     Arduino PID_v1 library. The current timer phase supplies a target
+     temperature (timerTargetC); the PID drives the SSR duty to hold the bean
+     at that target. The operator's manual duty, when non-zero, only lowers
+     the PID ceiling so a batch can be slowed without changing the target. */
   const float elapsedS = (float)(_nowMs - _sessionStartMs) / 1000.0f;
   const float target = timerTargetC(elapsedS);
   _targetC = target;        // dashboard target readout shows the live target
@@ -445,8 +480,24 @@ void RoastControl::onControlTick(const Sample &sample, float dtS) {
   _colorError = NAN;
   float cap = dutyCeiling();
   if (_manualDuty > 0.0f && _manualDuty < cap) cap = _manualDuty;
-  _pid.setLimits(0.0f, cap);
-  duty = _pid.compute(target, _filtC, dtS);
+
+  /* Feed the library controller. If the probe is bad, force the output to 0
+     (HeaterSafety also independently cuts the heater on a bad probe). */
+  if (isnan(_filtC)) {
+    heaterPid.SetMode(MANUAL);
+    heaterPidOutput = 0.0;
+    heaterPidInput = 0.0;
+    heaterPidSetpoint = 0.0;
+    duty = 0.0f;
+  } else {
+    heaterPid.SetOutputLimits(0.0, cap);
+    heaterPidInput = (double)_filtC;
+    heaterPidSetpoint = (double)target;
+    heaterPid.SetMode(AUTOMATIC);   // bumpless init on first tick only
+    heaterPid.Compute();
+    duty = (float)heaterPidOutput;
+  }
+  (void)dtS;
 #else
   if (_mode == MODE_AUTO) {
     const float elapsedS = (float)(_nowMs - _sessionStartMs) / 1000.0f;
@@ -509,6 +560,9 @@ void RoastControl::beginCooling(uint32_t nowMs, const char *reason,
   _colorTarget = false;
   _colorError = NAN;
   _pid.reset(_filtC);
+#if GEN_TIMER_ROAST_DEMO
+  resetTimerPid();
+#endif
   copyText(_endReason, sizeof(_endReason), reason);
   /* status: complete | stopped | aborted_safety | aborted_estop */
   _endStatus = 0;
@@ -604,6 +658,9 @@ uint8_t RoastControl::start(uint8_t profileIdx, int16_t setpoint10,
   _colorTarget = false;
   _colorError = NAN;
   _pid.reset(_filtC);
+#if GEN_TIMER_ROAST_DEMO
+  resetTimerPid();  // clean library PID state for a fresh session
+#endif
   if (!isnan(p.maxDutyPct) && p.maxDutyPct < _dutyCeiling) {
     _dutyCeiling = p.maxDutyPct;
   }

@@ -130,6 +130,8 @@ class RoastControl {
   float shapeDuty(float requested) const;
 #if GEN_TIMER_ROAST_DEMO
   float timerTargetC(float elapsedS) const;
+  /* Bumpless reset of the Arduino PID_v1 integral/output for the timer path. */
+  void resetTimerPid();
 #endif
   void updateTemperature(const Sample &sample);
   void updateRoR(uint32_t nowMs);
