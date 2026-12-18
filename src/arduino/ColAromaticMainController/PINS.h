@@ -9,7 +9,8 @@
  *
  * Target board: Arduino Mega 2560. The map follows the working reference
  * controller (reference/src/MainController) for the three sensors, the two
- * heater SSRs, the fan relay and the TB6600/NEMA17 drum motor. Only the pins
+ * heater SSRs, the D8 active-low roasting-drum relay and the TB6600/NEMA17
+ * bean dispenser motor. Only the pins
  * that the reference does not use (E-stop, status LED, audio, HMI UART) were
  * added, and they were chosen from Mega pins the reference leaves free.
  *
@@ -20,7 +21,8 @@
  * Mega constraints that drove these choices:
  *   - Hardware SPI is fixed to 50 (MISO), 51 (MOSI), 52 (SCK), 53 (SS). The
  *     MAX6675 uses 50/52/53; 51 is left free because the MAX6675 is read-only.
- *   - Hardware I2C is fixed to 20 (SDA) / 21 (SCL).
+ *   - Hardware I2C is fixed to 20 (SDA) / 21 (SCL); the BME688 uses the
+ *     sample's software-SPI wiring on 10..13 instead (same as the reference).
  *   - External interrupts are only on 2, 3, 18, 19, 20, 21. The TCS3200 OUT
  *     is on 27, so the colour sensor is read with pulseIn(), not an ISR.
  *   - Serial1 is fixed to 18 (TX1) / 19 (RX1). It carries the HMI link.
@@ -42,24 +44,35 @@
 #define PIN_TCS_OUT         27   // sensor output (square wave), read with pulseIn
 #define PIN_TCS_LED         26   // on-board white LEDs
 
-/* --- BME688 gas / environment sensor (hardware I2C) -------------------- */
+/* --- BME688 gas / environment sensor (sample software-SPI wiring) ------ */
+/* Same wiring as reference/sample/bme688_temp_pres_hum_gas_sensor: CS=10,
+ * SDI/MOSI=11, SDO/MISO=12, SCK=13. BME_USE_I2C=0 in CONF.h selects it. */
+#define PIN_BME_CS          10   // chip select (CS)
+#define PIN_BME_MOSI        11   // sensor SDI
+#define PIN_BME_MISO        12   // sensor SDO
+#define PIN_BME_SCK         13   // serial clock
+
+/* Optional hardware I2C alternative (BME_USE_I2C=1 in CONF.h). On the Mega
+ * this bus is fixed to 20 (SDA) / 21 (SCL). */
 #define PIN_I2C_SDA         20   // fixed Mega I2C data
 #define PIN_I2C_SCL         21   // fixed Mega I2C clock
 
 /* --- Outputs ----------------------------------------------------------- */
 #define PIN_SSR_HEATER      6    // heater SSR 1, active HIGH (see CONF.h)
 #define PIN_SSR_HEATER_2    7    // heater SSR 2, same command, active HIGH
-#define PIN_SSR_FAN         8    // fan relay board, active LOW (see CONF.h)
-#define PIN_STATUS_LED      13   // on-board LED: heartbeat / E-stop indicator
+#define PIN_RELAY_DRUM      8    // roasting-drum DC motor relay, active LOW
+                                 // (37 rpm high-torque motor, on/off only)
+#define PIN_STATUS_LED      2    // status LED: heartbeat / E-stop indicator
+                                 // (moved off 13, which is BME688 SCK)
 
 /* --- Inputs ------------------------------------------------------------ */
 #define PIN_ESTOP_IN        9    // E-stop dry contact to GND, active low,
                                  // internal pull-up enabled in software
 #define PIN_AUDIO_IN        A0   // envelope microphone (analogue input)
 
-/* --- TB6600 stepper driver + NEMA17 drum motor ------------------------- */
-/* The Arduino drives the opto-isolated "+" inputs (PUL+/DIR+/ENA+); the
- * matching "-" inputs go to Arduino GND. */
+/* --- TB6600 stepper driver + NEMA17 bean dispenser --------------------- */
+/* Post-roast bean dispenser only. The Arduino drives the opto-isolated "+"
+ * inputs (PUL+/DIR+/ENA+); the matching "-" inputs go to Arduino GND. */
 #define PIN_TB6600_ENA      3    // ENA+ input (optional)
 #define PIN_TB6600_DIR      4    // DIR+ input
 #define PIN_TB6600_STEP     5    // PUL+ (STEP) input

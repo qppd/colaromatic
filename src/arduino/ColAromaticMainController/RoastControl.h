@@ -28,6 +28,11 @@
  *   - endpoint: maximum duration stops immediately; automatic criteria (which
  *     need measured colour calibration the MCU does not have) always ask the
  *     operator, exactly like the host does for unvalidated evidence
+ *   - demo timer mode (GEN_TIMER_ROAST_DEMO): the profile/species table in
+ *     GenTimerProfiles.h drives the stages, endpoint, heater duty and cooling.
+ *     Sensor readings still update and are reported, but they do not move the
+ *     stage or command the heater. The original engine path remains compiled
+ *     behind the switch.
  *   - duty shaping: ceiling, minimum duty and minimum on/off quantisation
  *     (mirror of control/heater.py::HeaterOutput.command)
  *
@@ -123,10 +128,17 @@ class RoastControl {
   float targetAt(float elapsedS) const;
   float dutyCeiling() const;
   float shapeDuty(float requested) const;
+#if GEN_TIMER_ROAST_DEMO
+  float timerDuty(float elapsedS) const;
+#endif
   void updateTemperature(const Sample &sample);
   void updateRoR(uint32_t nowMs);
   void checkStage(const Sample &sample, float elapsedS);
   void checkEndpoint(const Sample &sample, float elapsedS);
+#if GEN_TIMER_ROAST_DEMO
+  void checkTimerStage(float elapsedS);
+  void checkTimerEndpoint(float elapsedS);
+#endif
   void beginCooling(uint32_t nowMs, const char *reason, const char *status);
 
   /* session */

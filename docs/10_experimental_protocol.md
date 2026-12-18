@@ -70,7 +70,7 @@ Record on the trial sheet:
 * firmware build (commit hash), `CONF.h` values, `GenConfig.h`/`GenProfiles.h`
   contents, panel board config version — **write them on the sheet**; nothing
   stores them for you;
-* sensor mount state (probe position, drum speed, fan setting, illumination
+* sensor mount state (probe position, drum relay/motor state, dispenser state, illumination
   state, window cleanliness);
 * any manual interventions with times (stage confirmations, hold, duty changes, endpoint confirmation).
 
@@ -78,7 +78,7 @@ Record on the trial sheet:
 
 1. Perform the pre-run checks in `docs/11_user_manual.md` §3 (sensor validity,
    latched faults, link state, probe seated, safety hardware present).
-2. Pre-heat to the agreed charge temperature with the fan running; confirm the
+2. Pre-heat to the agreed charge temperature with the D8 roasting-drum motor ready; confirm the
    temperature is stable and the probe reads realistically (`+−` [APPROVE] °C).
 3. Start the session from the **panel**: choose the profile, control mode and
    setpoint/duty, then START. Confirm on the dashboard that the profile, mode
@@ -88,7 +88,7 @@ Record on the trial sheet:
    line, and the `EV_STAGE_CHANGE` event on the diagnostics screen).
 5. Observe: temperature and RoR on Curves, duty on the dashboard, colour and gas
    trends, stage progression, faults. Act on alarms; the safe state is automatic
-   (heater off, fan on).
+   (heater off, D8 drum relay on).
 6. Confirm first crack (and second crack if relevant) yourself. Where the
    acoustic channel is enabled, still confirm by ear/observation. Note the time
    between the acoustic event (serial `K` frame) and your confirmation.

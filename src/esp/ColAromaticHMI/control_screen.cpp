@@ -8,7 +8,10 @@
  *                  The controller locks automatic entry once a roast is live.
  *   setpoint     : the automatic target in degC, sent as degC*10.
  *   manual duty  : 0..ceiling percent, manual mode only.
- *   fan          : on/off only — the fan SSR has no PWM.
+ *   drum relay   : active-low D8 relay for the 37 rpm roasting-drum DC motor;
+ *                  automatic during a live roast, manual on/off while idle.
+ *   dispenser    : TB6600/NEMA17 bean dispenser action, shown only after a
+ *                  roast completes (ROAST_DONE); runs until stopped.
  *   stage        : operator confirmation of an estimated stage.
  *   endpoint     : confirmation of a pending endpoint (starts cooling).
  *
@@ -42,11 +45,12 @@ static lv_obj_t *setpointLabel = NULL;
 static lv_obj_t *currentLabel = NULL;
 static lv_obj_t *dutyLabel = NULL;
 static lv_obj_t *dutySlider = NULL;
-static lv_obj_t *fanSwitch = NULL;
+static lv_obj_t *drumSwitch = NULL;
 static lv_obj_t *stageDropdown = NULL;
 static lv_obj_t *confirmStageBtn = NULL;
 static lv_obj_t *endpointBtn = NULL;
 static lv_obj_t *startBtn = NULL;
+static lv_obj_t *dispenseBtn = NULL;
 static lv_obj_t *coolBtn = NULL;
 static lv_obj_t *sessionLabel = NULL;
 
@@ -119,11 +123,16 @@ static void dutyCb(lv_event_t *e) {
   hmiCmdSetDuty(pct);
 }
 
-static void fanCb(lv_event_t *e) {
+static void drumCb(lv_event_t *e) {
   (void)e;
-  if (!lv_obj_is_valid(fanSwitch)) return;
-  const bool on = lv_obj_has_state(fanSwitch, LV_STATE_CHECKED);
-  linkSendCmd(OP_SET_FAN, on ? 100 : 0, 0);
+  if (!lv_obj_is_valid(drumSwitch)) return;
+  const bool on = lv_obj_has_state(drumSwitch, LV_STATE_CHECKED);
+  /* Active-low D8 roasting-drum relay: idle-only manual path, same as
+     Diagnostics. The controller refuses it during a live roast. */
+  if (!hmiCmdSetDrumRelay(on)) {
+    showAlert("LINK DOWN", "Could not send the drum relay command: no link.",
+              ALERT_ERROR);
+  }
 }
 
 static void confirmStageCb(lv_event_t *e) {
@@ -153,6 +162,7 @@ static void startCb(lv_event_t *e) {
               ALERT_ERROR);
   } else {
     setHidden(startBtn, true);
+    setHidden(dispenseBtn, true);
   }
 }
 
@@ -162,6 +172,23 @@ static void coolCb(lv_event_t *e) {
     setHidden(coolBtn, true);
   } else {
     showAlert("LINK DOWN", "Could not send STOP: no controller link.",
+              ALERT_ERROR);
+  }
+}
+
+static void dispenseCb(lv_event_t *e) {
+  (void)e;
+  LinkState st;
+  bool connected = false;
+  uint8_t serial = 0;
+  hmiSnapshot(st, connected, serial);
+  (void)serial;
+  /* One toggle: running -> stop, stopped -> dispense forward. The controller
+     refuses the command unless the roast is done/idle and no fault is latched. */
+  const uint8_t cmd = (connected && st.dispenserOn) ? MOTOR_CMD_STOP
+                                                    : MOTOR_CMD_FORWARD;
+  if (!hmiCmdSetDispenser(cmd, 0)) {
+    showAlert("LINK DOWN", "Could not send the dispenser command: no link.",
               ALERT_ERROR);
   }
 }
@@ -378,8 +405,9 @@ lv_obj_t *createControlScreen() {
   lv_obj_set_style_text_font(dutyLabel, FONT_LARGE, 0);
   lv_obj_set_style_text_color(dutyLabel, COLOR_TEXT_PRIMARY, 0);
 
-  fanSwitch = createSwitchRow(rightCard, LV_SYMBOL_REFRESH "  FAN (on/off)",
-                              fanCb);
+  drumSwitch = createSwitchRow(rightCard,
+                                LV_SYMBOL_REFRESH "  DRUM RELAY D8 (on/off)",
+                                drumCb);
 
   createDivider(rightCard);
 
@@ -396,6 +424,14 @@ lv_obj_t *createControlScreen() {
   startBtn = createButton(btnRow, LV_SYMBOL_PLAY " START", 165, 48,
                           &style_btn_success);
   lv_obj_add_event_cb(startBtn, startCb, LV_EVENT_CLICKED, NULL);
+
+  /* Shown only once cooling completes (ROAST_DONE). Shares the action row
+     with START; START is hidden during the live session, this is hidden
+     outside DONE. */
+  dispenseBtn = createButton(btnRow, "DISPENSE", 165, 48,
+                             &style_btn_primary);
+  lv_obj_add_event_cb(dispenseBtn, dispenseCb, LV_EVENT_CLICKED, NULL);
+  setHidden(dispenseBtn, true);
 
   coolBtn = createButton(btnRow, LV_SYMBOL_STOP " STOP", 165, 48,
                          &style_btn_primary);
@@ -474,13 +510,14 @@ void updateControlScreen() {
     lv_slider_set_value(dutySlider, (int)dutySel, LV_ANIM_OFF);
   }
 
-  /* ---- fan (controller state, not the switch's memory) ---- */
-  if (lv_obj_is_valid(fanSwitch) && !lv_obj_has_state(fanSwitch, LV_STATE_PRESSED)) {
-    const bool on = connected && st.fanPct > 0;
+  /* ---- D8 roasting-drum relay (controller state, not the switch memory) ---- */
+  if (lv_obj_is_valid(drumSwitch) &&
+      !lv_obj_has_state(drumSwitch, LV_STATE_PRESSED)) {
+    const bool on = connected && st.drumPct > 0;
     if (on) {
-      lv_obj_add_state(fanSwitch, LV_STATE_CHECKED);
+      lv_obj_add_state(drumSwitch, LV_STATE_CHECKED);
     } else {
-      lv_obj_clear_state(fanSwitch, LV_STATE_CHECKED);
+      lv_obj_clear_state(drumSwitch, LV_STATE_CHECKED);
     }
   }
 
@@ -501,13 +538,35 @@ void updateControlScreen() {
   setHidden(coolBtn, !(connected && (st.roastState == ROAST_RUNNING ||
                                      st.roastState == ROAST_HOLD)));
 
-  /* Fan may only be driven when no session owns the actuators — the
-     controller refuses OP_SET_FAN otherwise (ACK_STATE SESSION_ACTIVE). */
-  if (lv_obj_is_valid(fanSwitch)) {
-    if (live || !connected) {
-      lv_obj_add_state(fanSwitch, LV_STATE_DISABLED);
+  /* Bean dispenser: offered only after cooling completed (ROAST_DONE). It is
+     hidden during IDLE so the operator cannot dump green beans by accident;
+     Diagnostics keeps an idle-only service control for bench testing. */
+  const bool canDispense = connected && st.roastState == ROAST_DONE && !live;
+  setHidden(dispenseBtn, !canDispense);
+  if (lv_obj_is_valid(dispenseBtn)) {
+    const bool running = connected && st.dispenserOn;
+    if (canDispense) {
+      lv_obj_t *dl = lv_obj_get_child(dispenseBtn, 0);
+      if (dl != NULL) {
+        lv_label_set_text(dl, running ? "STOP DISP." : "DISPENSE");
+      }
+      lv_obj_set_style_bg_color(dispenseBtn,
+                                running ? COLOR_DANGER : COLOR_ACCENT, 0);
+    }
+    if (!canDispense || st.faultsLatched != 0) {
+      lv_obj_add_state(dispenseBtn, LV_STATE_DISABLED);
     } else {
-      lv_obj_clear_state(fanSwitch, LV_STATE_DISABLED);
+      lv_obj_clear_state(dispenseBtn, LV_STATE_DISABLED);
+    }
+  }
+
+  /* The D8 drum relay may only be toggled manually when no session owns the
+     actuators (controller refuses OP_SET_DRUM_RELAY during a live roast). */
+  if (lv_obj_is_valid(drumSwitch)) {
+    if (live || !connected || st.faultsLatched != 0) {
+      lv_obj_add_state(drumSwitch, LV_STATE_DISABLED);
+    } else {
+      lv_obj_clear_state(drumSwitch, LV_STATE_DISABLED);
     }
   }
 }

@@ -35,12 +35,12 @@ verification column below.
 | 2 | TCS3200 colour sensor | RGB / light-to-frequency | module vs bare chip (OUT drive capability), lens, illumination, mounting, distance, shielding | UNVERIFIED |
 | 3 | K-type thermocouple | temperature | probe diameter/length, sheath material, grounded/ungrounded junction, response time, max temperature, connector type | UNVERIFIED |
 | 4 | MAX6675 (or equivalent) interface | thermocouple front end | whether one is actually in the quotation, board logic level (**many MAX6675 breakouts are 5 V — level-shift SO/SCK/CS for the ESP32**), cold-junction behaviour, accuracy over the roast range | UNVERIFIED — **conditional requirement** |
-| 5 | Solid-state relays, at least 2 units (heater + fan; add a second heater channel if used) | heater and fan switching | **zero-cross or random-fire?** input voltage, load rating, required heatsink, leakage current; the fan SSR is switched on/off only | UNVERIFIED — determines legality of time-proportioning |
+| 5 | Heater solid-state relay(s), plus an active-low relay for the roasting-drum DC motor | heater switching; on/off mixing during a live roast | **zero-cross or random-fire?** input voltage, load rating, required heatsink, leakage current; the D8 relay is switched on/off only and must handle the 37 rpm DC drum motor's inrush | UNVERIFIED — determines legality of time-proportioning |
 | 6 | Stainless-steel heating elements, 3 units | heating | voltage, wattage, AC/DC, resistance, inrush, whether they can be paralleled, total load | UNVERIFIED — **critical** |
 | 7 | Stainless-steel coffee roaster assembly | drum/bean chamber | drum vs fluid-bed, motor type/existing drive, probe ports, seals | UNVERIFIED |
-| 8 | BME688 sensor | gas/VOC response | breakout board, I²C address, whether it can be placed outside the hot zone | UNVERIFIED |
-| 9 | Exhaust fan | exhaust | voltage, current, AC/DC, on/off or variable-speed control, static pressure | UNVERIFIED |
-| 10 | Convection fan | airflow | same as above, plus maximum temperature at the impeller | UNVERIFIED |
+| 8 | BME688 sensor | gas/VOC response | breakout board, software-SPI wiring (CS=10, MOSI=11, MISO=12, SCK=13), whether it can be placed outside the hot zone | UNVERIFIED |
+| 9 | Roasting-drum DC motor | bean mixing during roasting/cooling | 37 rpm high-torque DC motor; supply voltage/current/inrush, relay isolation on D8 | UNVERIFIED |
+| 10 | Bean dispenser (TB6600 driver + NEMA17 stepper) | post-roast bean dispensing | single-direction operation, step-current and supply sizing, isolation from logic/heater | UNVERIFIED |
 | 11 | 5-inch HMI touchscreen | operator interface | **exact model and resolution**: the firmware is LVGL 8 + `esp_panel` on an ESP32-S3 (`src/esp/HMI/`); the project README names the **ESP32-S3-Touch-LCD-4.3** | UNVERIFIED — `esp_panel_board_custom_conf.h` is still `ESP_PANEL_BOARD_NAME "Waveshare:ESP32-S3-Touch-LCD-7"` (800×480, ST7262) from the reference project; if the fitted panel is the 4.3" model, the display will not initialise (docs/14 B8, defect G6) |
 | 12 | Wiring, connectors, fuses, enclosure | electrical assembly | conductor gauge for the measured current, temperature ratings, enclosure class, strain relief, grounding | UNVERIFIED |
 | 13 | Quote line items: circuit diagrams, fuzzy programming, CAD, fabrication, integration, testing | services | which of these the supplier delivers vs what this project must produce | UNVERIFIED |
@@ -79,8 +79,9 @@ Answer these with a multimeter and the element nameplates, not from memory:
 5. Is the SSR zero-cross (usable with slow time-proportioning) or random-fire
    (needs phase-angle control, which this software does not implement)?
 6. Are the heater SSRs independent circuits or a redundant pair? The firmware
-   switches both heater channels from one command. Is the fan on its own SSR,
-   and is that SSR rated for the fan's inrush?
+   switches both heater channels from one command. Is the D8 relay switching
+   the 37 rpm drum motor supply on/off only, and is it rated for the motor's
+   inrush?
 7. What fuse/breaker rating and type protects the heater circuit, and is it on
    the line side?
 8. Is there a **hardware** thermal cutoff (thermal fuse or thermostat) that
@@ -88,8 +89,8 @@ Answer these with a multimeter and the element nameplates, not from memory:
    to the heating element?
 9. Is the enclosure earthed, are fixings and the drum bonded, and is there
    strain relief where the mains cable enters?
-10. Are the fan and drum motor isolated from the ESP32 supply and from the
-    heater circuit?
+10. Are the roasting-drum DC motor and TB6600/NEMA17 bean dispenser isolated
+    from the controller supply and from the heater circuit?
 
 Until (1)–(5) and (8) are answered, `GEN_DUTY_CEILING_PCT` stays at its
 commissioning value (30 %), which caps every heater command.
@@ -133,10 +134,11 @@ repository.
 | Properly rated fuse/breaker, terminal blocks, cable gland, earth bonding | REQ-SAFE-008 | yes, before energising |
 | SSR heatsink(s) sized for the measured load current | SSR reliability | yes |
 | Opto-isolated SSR drive or driver transistors | protect the ESP32 | yes |
-| 5 V supply sized for ESP32 + fans + HMI | power integrity | yes |
+| 5 V supply sized for controller + drum motor relay + dispenser motor + HMI | power integrity | yes |
 | Sampling arrangement for the BME688 (tube + cooling/dilution) | keep the sensor below 80 °C and dry | yes, for e-nose data |
 | Microphone/envelope module + mounting | if acoustic crack detection is to be evaluated | no (operator confirmation works without it) |
-| Drum motor drive / controller | if the roaster assembly does not include one | unknown |
+| D8 relay and 37 rpm roasting-drum DC motor | mixing during every live roast/cooling | yes |
+| TB6600/NEMA17 bean dispenser drive | post-roast dispensing (never during a live roast) | fitted/retargeted |
 | Spare TCS3200 and MAX6675 modules | sensor damage during commissioning | recommended |
 
 ## 7. Compatibility checks that already have an answer in software
@@ -147,7 +149,7 @@ repository.
 | Can the control loop run without the panel? | Yes: the controller owns the session. The panel can be unplugged; the only effect is that heater authority is removed after 5 s, which is the safe direction. | `HeaterSafety.*`, docs/02 §5 |
 | Is a separate computer needed for "advanced image processing"? | Not for what is implemented: colour is a ratio of three channel frequencies, computed on the ESP32. Colorimetry is deliberately absent (docs/07). | `ColorSetpoint.cpp` |
 | Does the heater need PWM? | No: on/off time-proportioning with a 10 s window is used, which is what zero-cross SSRs require. | `HeaterSafety::service` |
-| Does the fan need PWM? | No: it has its own SSR and is switched on/off. Any non-zero fan command runs it at full speed. | `HeaterSafety::setFan` |
+| Does the roasting drum or bean dispenser need PWM? | No: the active-low D8 relay is on/off only and runs the 37 rpm DC drum motor at full supply speed during a live roast/cooling; the TB6600/NEMA17 dispenser is single-direction and post-roast/idle only. | `HeaterSafety::setDrumRelay`, `Tb6600Nema17` |
 | Can the ESP32 and the panel share the UART? | No need: the panel has its own ESP-NOW radio link; the UART is the service port only. | `docs/04_wiring_and_pinmap.md` |
 | Is a PC needed to roast? | No. That is the point of the architecture (REQ-SYS-001). | docs/02 |
 

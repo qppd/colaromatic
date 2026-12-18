@@ -9,6 +9,7 @@
  *     S,<32 numeric fields>      telemetry (parsed into LinkState)
  *     A,<seq>,<faults>,<result>,<opcode>,<text>
  *     V,<sessionMs>,<value>,<type>,<a>,<b>,<text>
+ *     K,<26 numeric fields>      roast-calibration capture snapshot
  *
  *   panel -> controller
  *     B,<uptimeMs>,<version>     proof-of-life beacon (every 500 ms)
@@ -95,8 +96,18 @@ bool hmiCmdSelectProfile(uint8_t idx);
 bool hmiCmdSetSetpointC10(int16_t c10);
 bool hmiCmdConfirmStage(uint8_t stage);
 bool hmiCmdConfirmEndpoint();
-/* Drum motor while idle: cmd is LinkMotorCmd, sps 0 = firmware default. */
-bool hmiCmdSetMotor(uint8_t cmd, int16_t sps);
+/* TB6600/NEMA17 bean dispenser while idle/done: cmd is LinkMotorCmd,
+   sps 0 = firmware default. The controller refuses it during a live roast. */
+bool hmiCmdSetDispenser(uint8_t cmd, int16_t sps);
+/* Manual idle-only relay controls: heater SSR and active-low D8 drum relay. */
+bool hmiCmdSetHeaterRelay(bool on);
+bool hmiCmdSetDrumRelay(bool on);
+
+/* Roast-calibration commands and TCS3200 hardware baseline. */
+bool hmiCmdCalColorDark();
+bool hmiCmdCalColorWhite();
+bool hmiCmdCalBmeCheck();
+bool hmiCmdCalCapture(uint8_t stage);
 
 /* OP_PAIR: ask the controller to restart the link and send a fresh state
  * frame. On a UART there is no peer address to forget. */

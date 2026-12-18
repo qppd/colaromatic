@@ -1,6 +1,13 @@
 # 06 — Fuzzy controller design and tuning methodology
 
-> **Both rule bases are INITIAL/UNVALIDATED.** The fuzzy controller regulates a
+> **Both rule bases are INITIAL/UNVALIDATED, and in the shipped build they are
+> DORMANT.** `GenConfig.h` sets `GEN_TIMER_ROAST_DEMO = 1`, so the Mega runs a
+> timer schedule from `GenTimerProfiles.h` and never calls `ColorSetpoint` or
+> `Pid`. Everything below describes the feedback engine that compiles when that
+> switch is 0; it is the design target for REQ-CTRL-001…003, not current
+> behaviour (docs/01 §E, docs/02 §3A).
+>
+> The fuzzy controller regulates a
 > heater in a research prototype; it is not a validated roast controller and it
 > is not a safety device. No rule, term boundary or threshold here has been
 > compared against roasting trials in this repository.
@@ -215,8 +222,8 @@ Do these in order; each produces a record to keep.
 * Output is clamped three times: PID limit → `shapeDuty` (ceiling, minimum duty,
   minimum on/off quantisation) → `HeaterSafety::service`, which computes the
   zero-cross phase and can override everything.
-* A **hold** forces duty to 0 % while monitoring and the fan continue, and it
-  resets the PID so the pre-hold integral is not carried across.
+* A **hold** forces duty to 0 % while monitoring and the D8 roasting-drum
+  motor continue mixing, and it resets the PID so the pre-hold integral is not carried across.
 * The safety supervisor is independent: interlocks and latches remove heater
   authority regardless of what either loop asks for, and a trip clears the duty
   request as well as the output (REQ-FUZ-004).

@@ -13,9 +13,9 @@
  *   GenConfig.h       generated/hand-maintained process limits
  *   GenFuzzy.h        fuzzy controller tables
  *   GenProfiles.h     the 12 bean/roast-level profiles
- *   HeaterSafety.*    heater/fan outputs, E-stop, both link watchdogs, latches
+ *   HeaterSafety.*    heater + roasting-drum relay outputs, E-stop, watchdogs
  *   ActuatorOutput.*  one digital output with configurable active level
- *   Tb6600Nema17.*    TB6600 driver + NEMA17 drum motor
+ *   Tb6600Nema17.*    TB6600 driver + NEMA17 bean dispenser motor
  *   RoastControl.*    session states, RoR, stages, endpoint, duty shaping
  *   Fuzzy.*           Mamdani inference (same algorithm as the host tooling)
  *   ColorSetpoint.*   fuzzy colour error -> temperature setpoint (outer loop)
@@ -36,10 +36,11 @@
  *    from BOTH links removes heater power within one pass.
  *  - A trip clears the duty request as well as the output, so recovery needs
  *    a fresh command from a live operator (and latches need a cool reset).
- *  - Heater and fan each have their own output. The heater uses on/off
- *    time-proportioning computed HERE, phase-aligned to millis(). The fan
- *    relay is on/off only: no PWM, so any non-zero fan request runs it at full
- *    speed. Phase-angle or random-fire SSRs must NOT be driven this way.
+ *  - Heater and roasting drum each have their own output. The heater uses
+ *    on/off time-proportioning computed HERE, phase-aligned to millis(). The
+ *    D8 drum relay is on/off only: no PWM, so it runs the 37 rpm DC drum
+ *    motor at full speed whenever the roast is live. Phase-angle or
+ *    random-fire SSRs must NOT be driven this way.
  *  - Every threshold is provisional and REQUIRES_CALIBRATION; treat a serial
  *    monitor session with no mains connected as the only safe first test.
  */
@@ -68,18 +69,18 @@ ThermocoupleSensor thermocouple;
 ColorSensor colorSensor;
 EnoseSensor enoseSensor;
 AcousticSensor acousticSensor;
-Tb6600Nema17 drumMotor;
+Tb6600Nema17 dispenserMotor;
 
 uint32_t lastReportMs = 0;
+uint32_t calSeq = 0;
 bool reportNow = false;
 bool sessionWasLive = false;
 
-/* Drumb motor state. A live roast owns the motor; while idle the operator may
-   run it from the panel for cleaning or a manual test. */
-bool drumManualOn = false;
-bool drumManualForward = true;
-bool drumAppliedOn = false;
-bool drumAppliedForward = true;
+/* Bean dispenser state. The TB6600/NEMA17 is post-roast only: a live session
+   never runs it, and it only turns when the operator starts it while idle or
+   after cooling has completed. */
+bool dispenserManualOn = false;
+bool dispenserAppliedOn = false;
 
 /* ---- helpers ------------------------------------------------------------ */
 
@@ -109,16 +110,15 @@ static bool sessionLive() {
   return s == ROAST_RUNNING || s == ROAST_HOLD || s == ROAST_COOLING;
 }
 
-static void setDrum(bool on, bool forward) {
+static void setDispenser(bool on) {
   if (on) {
-    if (!drumAppliedOn || forward != drumAppliedForward) {
-      drumMotor.startContinuous(forward);
-      drumAppliedOn = true;
-      drumAppliedForward = forward;
+    if (!dispenserAppliedOn) {
+      dispenserMotor.startContinuous(true);
+      dispenserAppliedOn = true;
     }
-  } else if (drumAppliedOn) {
-    drumMotor.stop();
-    drumAppliedOn = false;
+  } else if (dispenserAppliedOn) {
+    dispenserMotor.stop();
+    dispenserAppliedOn = false;
   }
 }
 
@@ -130,7 +130,7 @@ static void abortSessionForTrip(uint32_t now, HeaterSafety::Trip trip) {
       (trip == HeaterSafety::TRIP_ESTOP_INPUT) ? "aborted_estop" : "aborted_safety";
   hmiLink.sendEvent(EV_FAULT_TRIP, (uint8_t)trip, 0, 0, roast.sessionMs(now), reason);
   roast.abortToCooling(reason, status);
-  drumManualOn = false;
+  dispenserManualOn = false;
 }
 
 static void reportFaultEverywhere(const char *code) {
@@ -151,11 +151,36 @@ void dispatchSerial(const Command &cmd) {
       break;
 
     case Command::SET_FAN:
+      /* Legacy percentage alias for the D8 roasting-drum relay. */
       if (sessionLive()) {
         hostLink.reportFault("SESSION_ACTIVE");
         break;
       }
-      heaterSafety.setFan(cmd.fanPct);
+      heaterSafety.setDrumRelay(cmd.fanPct > 0);
+      break;
+
+    case Command::SET_MOTOR_RELAY:
+      if (sessionLive()) {
+        hostLink.reportFault("SESSION_ACTIVE");
+        break;
+      }
+      if (heaterSafety.latchedFaults() != 0) {
+        hostLink.reportFault("SAFETY_LATCHED");
+        break;
+      }
+      heaterSafety.setDrumRelay(cmd.motorRelayOn);
+      break;
+
+    case Command::SET_DISPENSER:
+      if (sessionLive()) {
+        hostLink.reportFault("SESSION_ACTIVE");
+        break;
+      }
+      if (heaterSafety.latchedFaults() != 0) {
+        hostLink.reportFault("SAFETY_LATCHED");
+        break;
+      }
+      dispenserManualOn = cmd.dispenserOn;
       break;
 
     case Command::SET_AUDIO:
@@ -165,7 +190,7 @@ void dispatchSerial(const Command &cmd) {
     case Command::CMD_ESTOP:
       heaterSafety.engageEstop();
       roast.abortToCooling("safety:serial_estop", "aborted_estop");
-      drumManualOn = false;
+      dispenserManualOn = false;
       reportFaultEverywhere("ESTOP_ENGAGED");
       break;
 
@@ -197,6 +222,114 @@ void dispatchSerial(const Command &cmd) {
 
 /* ---- HMI command path --------------------------------------------------- */
 
+static uint8_t currentColorStatus() {
+  const uint32_t clear = colorSensor.clearHz();
+  return (clear < (uint32_t)GEN_COLOR_MIN_HZ ||
+          clear > (uint32_t)GEN_COLOR_MAX_HZ)
+             ? COLOR_INVALID
+             : COLOR_UNCALIBRATED;
+}
+
+static bool stageRelevantForProfile(uint8_t profile, uint8_t stage) {
+  if (profile >= GEN_PROFILE_COUNT) return false;
+  const uint8_t level = GEN_PROFILES[profile].roastLevel;
+  switch (stage) {
+    case STAGE_CHARGE:
+    case STAGE_TURNING_POINT:
+    case STAGE_COLOR_CHANGE:
+    case STAGE_FIRST_CRACK:
+    case STAGE_DONE:
+      return true;
+    case STAGE_MEDIUM_ROAST:
+      return level >= 1;
+    case STAGE_SECOND_CRACK:
+    case STAGE_DARK_ROAST:
+      return level >= 2;
+    default:
+      return false;
+  }
+}
+
+uint8_t captureCalibration(uint8_t stage, uint32_t now, const char *&text) {
+  if (stage > STAGE_DONE) {
+    text = "BAD_STAGE";
+    return ACK_ARG;
+  }
+  const uint8_t rs = roast.roastState();
+  const bool live = (rs == ROAST_RUNNING || rs == ROAST_HOLD);
+  const bool cooling = (rs == ROAST_COOLING);
+  if (!live && !(cooling && stage == STAGE_DONE)) {
+    text = "NO_ACTIVE_SESSION";
+    return ACK_STATE;
+  }
+  if (roast.profileIdx() >= GEN_PROFILE_COUNT) {
+    text = "SELECT_A_PROFILE_FIRST";
+    return ACK_PROFILE;
+  }
+  if (!stageRelevantForProfile(roast.profileIdx(), stage)) {
+    text = "STAGE_NOT_FOR_PROFILE";
+    return ACK_ARG;
+  }
+
+  const uint8_t quality = roast.tempQuality();
+  const float t = roast.filteredTempC();
+  const float gas = enoseSensor.gasOhm();
+  const float hum = enoseSensor.humidityPct();
+  const float pres = enoseSensor.pressureHpa();
+  const float enoseT = enoseSensor.sensorTempC();
+  if ((quality != TEMP_OK && quality != TEMP_DEGRADED) || isnan(t)) {
+    text = "TEMP_INVALID";
+    return ACK_GATING;
+  }
+  if (isnan(gas) || isnan(hum) || isnan(pres) || isnan(enoseT)) {
+    text = "BME_INVALID";
+    return ACK_GATING;
+  }
+  if (!colorSensor.valid() || currentColorStatus() == COLOR_INVALID) {
+    text = "COLOR_INVALID";
+    return ACK_GATING;
+  }
+
+  LinkCalCapture cap;
+  memset(&cap, 0, sizeof(cap));
+  cap.calSeq = ++calSeq;
+  cap.sessionMs = roast.sessionMs(now);
+  cap.profileIdx = roast.profileIdx();
+  cap.stage = stage;
+  const float ror = roast.rorCpm();
+  const float sp = roast.setpointC();
+  cap.tempC10 = (int16_t)(t * 10.0f);
+  cap.rorCpm10 = isnan(ror) ? INT16_MIN : (int16_t)(ror * 10.0f);
+  cap.setpointC10 = isnan(sp) ? INT16_MIN : (int16_t)(sp * 10.0f);
+  cap.dutyPct = (uint8_t)(roast.dutyCmd() + 0.5f);
+  cap.drumPct = heaterSafety.drumPercent();
+  cap.redHz = colorSensor.redHz();
+  cap.greenHz = colorSensor.greenHz();
+  cap.blueHz = colorSensor.blueHz();
+  cap.clearHz = colorSensor.clearHz();
+  const uint32_t sum = cap.redHz + cap.greenHz + cap.blueHz;
+  cap.ratio1000 = sum ? (uint16_t)(((uint64_t)cap.redHz * 1000UL) / sum) : 0;
+  cap.roastScore = colorSensor.roastScore();
+  cap.colorStatus = currentColorStatus();
+  cap.gasOhmMilli = (int32_t)(gas * 1000.0f);
+  cap.enoseTempC10 = (int16_t)(enoseT * 10.0f);
+  cap.humidityPct10 = (int16_t)(hum * 10.0f);
+  cap.pressureHpa10 = (uint16_t)(pres * 10.0f);
+  cap.enoseFlag = enoseSensor.flag();
+  cap.enoseWarmup = enoseSensor.warmupComplete() ? 1 : 0;
+  cap.tempQuality = roast.tempQuality();
+  cap.sampleCount = (uint8_t)CONF_COLOR_SAMPLE_COUNT;
+  cap.validFlags = CAL_VALID_TEMP | CAL_VALID_COLOR | CAL_VALID_BME |
+                   (cap.enoseWarmup ? CAL_VALID_WARMUP : 0);
+  cap.reserved = 0;
+
+  hmiLink.sendCapture(cap);
+  hmiLink.sendEvent(EV_CAL_CAPTURE, stage, cap.profileIdx, cap.ratio1000,
+                    cap.sessionMs, "STAGE_CAPTURED");
+  text = "CAPTURED";
+  return ACK_OK;
+}
+
 void dispatchHmi(const HmiLink::Command &hc, uint32_t now) {
   const LinkCmd &cmd = hc.cmd;
   const char *text = "OK";
@@ -211,6 +344,7 @@ void dispatchHmi(const HmiLink::Command &hc, uint32_t now) {
         text = "SAFETY_LATCHED";
       } else {
         result = roast.start(cmd.a, cmd.b, text);
+        if (result == ACK_OK) dispenserManualOn = false;
       }
       break;
     }
@@ -227,7 +361,7 @@ void dispatchHmi(const HmiLink::Command &hc, uint32_t now) {
     case OP_ESTOP:
       heaterSafety.engageEstop();
       roast.abortToCooling("safety:operator_estop", "aborted_estop");
-      drumManualOn = false;
+      dispenserManualOn = false;
       hmiLink.sendEvent(EV_FAULT_TRIP, F_ESTOP, 0, 0, roast.sessionMs(now),
                         "OPERATOR_ESTOP");
       text = "OK";
@@ -263,44 +397,138 @@ void dispatchHmi(const HmiLink::Command &hc, uint32_t now) {
       break;
 
     case OP_SET_FAN:
+      /* Legacy percentage alias: the D8 drum relay is on/off only. */
       if (sessionLive()) {
         result = ACK_STATE;
         text = "SESSION_ACTIVE";
       } else {
-        heaterSafety.setFan(cmd.a);
-        text = "OK";
+        heaterSafety.setDrumRelay(cmd.a != 0);
+        text = (cmd.a != 0) ? "DRUM_ON" : "DRUM_OFF";
       }
       break;
 
-    case OP_SET_MOTOR: {
+    case OP_SET_HEATER_RELAY:
+      if (cmd.a > 1) {
+        result = ACK_ARG;
+        text = "BAD_RELAY_STATE";
+        break;
+      }
       if (sessionLive()) {
         result = ACK_STATE;
         text = "SESSION_ACTIVE";
         break;
       }
-      if (cmd.a > MOTOR_CMD_REVERSE) {
+      if (heaterSafety.latchedFaults() != 0) {
+        result = ACK_GATING;
+        text = "SAFETY_LATCHED";
+        break;
+      }
+      if (cmd.a != 0 && !heaterSafety.probeValid()) {
+        result = ACK_GATING;
+        text = "TEMP_INVALID";
+        break;
+      }
+      heaterSafety.setHeaterRequest(cmd.a != 0);
+      text = (cmd.a != 0) ? "HEATER_ON" : "HEATER_OFF";
+      break;
+
+    case OP_SET_DRUM_RELAY:
+      /* Idle-only manual test of the active-low D8 roasting-drum relay. */
+      if (cmd.a > 1) {
         result = ACK_ARG;
-        text = "BAD_MOTOR_CMD";
+        text = "BAD_RELAY_STATE";
+        break;
+      }
+      if (sessionLive()) {
+        result = ACK_STATE;
+        text = "SESSION_ACTIVE";
+        break;
+      }
+      if (heaterSafety.latchedFaults() != 0) {
+        result = ACK_GATING;
+        text = "SAFETY_LATCHED";
+        break;
+      }
+      heaterSafety.setDrumRelay(cmd.a != 0);
+      hmiLink.sendEvent(EV_DRUM_RELAY, cmd.a, 0, 0, roast.sessionMs(now),
+                        (cmd.a != 0) ? "DRUM_RELAY_ON" : "DRUM_RELAY_OFF");
+      text = (cmd.a != 0) ? "DRUM_ON" : "DRUM_OFF";
+      break;
+
+    case OP_SET_DISPENSER: {
+      /* TB6600/NEMA17 bean dispenser: post-roast/idle only, never live. */
+      if (sessionLive()) {
+        result = ACK_STATE;
+        text = "SESSION_ACTIVE";
+        break;
+      }
+      if (cmd.a > MOTOR_CMD_FORWARD) {
+        result = ACK_ARG;
+        text = "BAD_DISPENSER_CMD";
+        break;
+      }
+      if (heaterSafety.latchedFaults() != 0) {
+        result = ACK_GATING;
+        text = "SAFETY_LATCHED";
         break;
       }
       if (cmd.b > 0) {
-        /* Optional speed override, clamped to a sane drum range. */
+        /* Optional speed override, clamped to a sane dispensing range. */
         int16_t sps = cmd.b;
         if (sps < 100) sps = 100;
         if (sps > 3000) sps = 3000;
-        drumMotor.setMaxSpeed((float)sps);
+        dispenserMotor.setMaxSpeed((float)sps);
       }
       if (cmd.a == MOTOR_CMD_STOP) {
-        drumManualOn = false;
-        text = "MOTOR_OFF";
+        dispenserManualOn = false;
+        text = "DISPENSER_OFF";
       } else {
-        drumManualOn = true;
-        drumManualForward = (cmd.a == MOTOR_CMD_FORWARD);
-        text = drumManualForward ? "MOTOR_FORWARD" : "MOTOR_REVERSE";
+        dispenserManualOn = true;
+        text = "DISPENSER_ON";
       }
-      hmiLink.sendEvent(EV_MOTOR, cmd.a, 0, 0, roast.sessionMs(now), text);
+      hmiLink.sendEvent(EV_DISPENSER, cmd.a, 0, 0, roast.sessionMs(now), text);
       break;
     }
+
+    case OP_CAL_COLOR_DARK:
+      if (sessionLive()) {
+        result = ACK_STATE;
+        text = "SESSION_ACTIVE";
+        break;
+      }
+      colorSensor.calibrateDark();
+      colorSensor.update();
+      text = "COLOR_DARK_OK";
+      break;
+
+    case OP_CAL_COLOR_WHITE:
+      if (sessionLive()) {
+        result = ACK_STATE;
+        text = "SESSION_ACTIVE";
+        break;
+      }
+      colorSensor.calibrateReference();
+      colorSensor.update();
+      text = "COLOR_REF_OK";
+      break;
+
+    case OP_CAL_BME_CHECK: {
+      const bool ok = !isnan(enoseSensor.gasOhm()) &&
+                      !isnan(enoseSensor.sensorTempC()) &&
+                      !isnan(enoseSensor.humidityPct()) &&
+                      !isnan(enoseSensor.pressureHpa());
+      if (!ok) {
+        result = ACK_GATING;
+        text = "BME_INVALID";
+      } else {
+        text = enoseSensor.warmupComplete() ? "BME_OK" : "BME_WARMING";
+      }
+      break;
+    }
+
+    case OP_CAL_CAPTURE:
+      result = captureCalibration(cmd.a, now, text);
+      break;
 
     case OP_PAIR:
       if (cmd.a == HMI_PAIR_MAGIC) {
@@ -370,7 +598,7 @@ void buildState(LinkState &st, uint32_t now) {
   st.stageConfirmed = roast.stageConfirmed() ? 1 : 0;
   st.dutyCmd = (uint8_t)(roast.dutyCmd() + 0.5f);
   st.dutyApp = (uint8_t)(roast.dutyApplied() + 0.5f);
-  st.fanPct = heaterSafety.fanPercent();
+  st.drumPct = heaterSafety.drumPercent();
   st.relayOn = heaterSafety.heaterOutput() ? 1 : 0;
   st.profileIdx = roast.profileIdx();
   st.endpointPending = roast.endpointPending() ? 1 : 0;
@@ -397,9 +625,9 @@ void buildState(LinkState &st, uint32_t now) {
   st.pressureHpa10 = isnan(pres) ? 0 : (uint16_t)(pres * 10.0f);
   st.enoseTempC10 = isnan(sensorT) ? INT16_MIN : (int16_t)(sensorT * 10.0f);
 
-  st.motorOn = drumAppliedOn ? 1 : 0;
-  st.motorDir = drumAppliedForward ? 1 : 0;
-  st.motorSpeedSps = (int16_t)drumMotor.commandedSpeed();
+  st.dispenserOn = dispenserAppliedOn ? 1 : 0;
+  st.dispenserDir = 1;  // single-direction dispenser (no reverse)
+  st.dispenserSpeedSps = (int16_t)dispenserMotor.commandedSpeed();
 
   const uint32_t clear = colorSensor.clearHz();
   st.colorStatus = (clear < (uint32_t)GEN_COLOR_MIN_HZ ||
@@ -422,7 +650,7 @@ void setup() {
   acousticSensor.begin();
   thermocouple.begin();
   enoseSensor.begin();
-  drumMotor.begin();
+  dispenserMotor.begin();
 
   if (!hmiLink.begin()) {
     hostLink.reportFault("HMI_UART_INIT_FAILED");
@@ -442,7 +670,7 @@ void loop() {
   uint32_t now = millis();
 
   /* 0. STEP pulses: run() must be called continuously while moving. */
-  drumMotor.run();
+  dispenserMotor.run();
 
   /* 1. Serial service commands. A recognized command refreshes the serial
         watchdog; anything else leaves it running so noise cannot keep a dead
@@ -514,27 +742,41 @@ void loop() {
   }
 
   /* 7. Outputs. While a session is live the onboard controller is the single
-        writer of duty and fan; the serial path may only drive them when no
-        session is running (dispatch enforces that). */
+        writer of heater duty and roasting-drum relay; the serial/HMI paths may
+        only toggle the drum relay manually while no session is running
+        (dispatch enforces that). */
   const uint8_t rs = roast.roastState();
   const bool live = sessionLive();
   if (live) {
     heaterSafety.setDutyRequest(rs == ROAST_RUNNING ? roast.dutyApplied() : 0.0f);
-    heaterSafety.setFan(rs == ROAST_COOLING ? (uint8_t)GEN_COOLING_FAN_PCT
-                                            : (uint8_t)GEN_ROAST_FAN_PCT);
+    /* D8 active-low relay runs the 37 rpm DC roasting drum so beans are mixed
+       through RUNNING, HOLD and COOLING. Drop it if any safety latch or
+       E-stop engages while the live state is cooling down. */
+    const bool drumSafe = !heaterSafety.estopLatched() &&
+                          heaterSafety.latchedFaults() == 0;
+    heaterSafety.setDrumRelay(drumSafe && GEN_ROAST_DRUM_ON != 0);
   } else if (sessionWasLive) {
-    /* Session just finished (cooling complete): fan off, heater already 0. */
-    heaterSafety.setFan(0);
+    /* Session just finished (cooling complete): drum relay off, heater 0. */
+    heaterSafety.setDrumRelay(false);
+  } else if (heaterSafety.latchedFaults() != 0 ||
+             !heaterSafety.linkAlive(now)) {
+    /* Manual drum-relay tests are idle-only: drop on a latch or quiet links. */
+    heaterSafety.setDrumRelay(false);
   }
   sessionWasLive = live;
 
-  /* 7b. Drum motor: a live roast owns it; while idle the operator may run it
-        from the panel. Any safety latch stops it immediately. */
-  const bool drumForbidden = heaterSafety.estopLatched() ||
-                             heaterSafety.latchedFaults() != 0;
-  const bool drumWanted = !drumForbidden && (live || drumManualOn);
-  setDrum(drumWanted, live ? true : drumManualForward);
-  drumMotor.run();
+  /* 7b. Bean dispenser (TB6600/NEMA17) is post-roast only: a live roast never
+        runs it and clears any manual run so it cannot restart after cooling.
+        The operator starts it once idle/done; any latch, E-stop or quiet link
+        stops and clears it. */
+  if (live) dispenserManualOn = false;
+  const bool dispenserForbidden =
+      live || heaterSafety.estopLatched() ||
+      heaterSafety.latchedFaults() != 0 || !heaterSafety.linkAlive(now);
+  if (dispenserForbidden) dispenserManualOn = false;
+  const bool dispenserWanted = !dispenserForbidden && dispenserManualOn;
+  setDispenser(dispenserWanted);
+  dispenserMotor.run();
 
   /* 8. Session events (stage, faults, cooling, heater commands) -> HMI log. */
   RoastControl::Event ev;

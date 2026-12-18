@@ -1,5 +1,18 @@
 #include "ColorSensor.h"
 
+#include <EEPROM.h>
+
+namespace {
+const uint16_t kEepromMagic = 0x4341;  // 'CA'
+struct ColorCalEeprom {
+  uint16_t magic;
+  uint8_t version;
+  uint8_t reserved;
+  uint32_t dark[3];
+  uint32_t bright[3];
+};
+}  // namespace
+
 void ColorSensor::begin() {
   pinMode(PIN_TCS_S0, OUTPUT);
   pinMode(PIN_TCS_S1, OUTPUT);
@@ -12,6 +25,7 @@ void ColorSensor::begin() {
   digitalWrite(PIN_TCS_LED, CONF_COLOR_LED_ENABLED ? HIGH : LOW);
 
   resetCalibration();
+  loadCalibration();
   _lastSampleMs = 0;  // first service() converts immediately
 }
 
@@ -51,12 +65,36 @@ void ColorSensor::calibrateDark() {
   _dark[0] = readChannel(false, false);
   _dark[1] = readChannel(true, true);
   _dark[2] = readChannel(false, true);
+  saveCalibration();
 }
 
 void ColorSensor::calibrateReference() {
   _bright[0] = readChannel(false, false);
   _bright[1] = readChannel(true, true);
   _bright[2] = readChannel(false, true);
+  saveCalibration();
+}
+
+void ColorSensor::loadCalibration() {
+  ColorCalEeprom cal;
+  EEPROM.get(0, cal);
+  if (cal.magic != kEepromMagic || cal.version != 1) return;
+  for (int i = 0; i < 3; i++) {
+    _dark[i] = cal.dark[i];
+    _bright[i] = cal.bright[i];
+  }
+}
+
+void ColorSensor::saveCalibration() {
+  ColorCalEeprom cal;
+  cal.magic = kEepromMagic;
+  cal.version = 1;
+  cal.reserved = 0;
+  for (int i = 0; i < 3; i++) {
+    cal.dark[i] = _dark[i];
+    cal.bright[i] = _bright[i];
+  }
+  EEPROM.put(0, cal);
 }
 
 /* Averages several pulses so tumbling / uneven beans and ambient flicker do

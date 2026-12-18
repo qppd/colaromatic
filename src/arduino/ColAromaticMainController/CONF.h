@@ -122,33 +122,35 @@
 #define AUDIO_COOLDOWN_MS       1500
 
 /* --- BME688 ------------------------------------------------------------- */
-#define BME_USE_I2C             1      // Mega: hardware I2C on 20/21
+/* 0 = software SPI on the sample wiring (CS=10, MOSI=11, MISO=12, SCK=13),
+   which is what the working sensor is wired for; 1 = hardware I2C 20/21. */
+#define BME_USE_I2C             0
 #define ENOSE_WARMUP_MS         60000UL  // placeholder; see docs/13
 #define ENOSE_I2C_ADDR_LOW      0x76
 #define ENOSE_I2C_ADDR_HIGH     0x77
 
 /* --- Actuator polarity (reference wiring) ----------------------------- */
-/* SSR1/SSR2 energise on HIGH; the relay board energises on LOW. All outputs
-   start OFF so nothing switches on when the controller resets mid-run. */
+/* SSR1/SSR2 energise on HIGH; the D8 roasting-drum relay energises on LOW.
+   All outputs start OFF so nothing switches on when the controller resets. */
 #define CONF_SSR1_ACTIVE_HIGH        1
 #define CONF_SSR2_ACTIVE_HIGH        1
-#define CONF_RELAY_ACTIVE_HIGH       0
+#define CONF_DRUM_RELAY_ACTIVE_HIGH  0
 #define CONF_SSR1_BOOT_ON            0
 #define CONF_SSR2_BOOT_ON            0
-#define CONF_RELAY_BOOT_ON           0
+#define CONF_DRUM_RELAY_BOOT_ON      0
 
-/* --- TB6600 + NEMA17 drum motor --------------------------------------- */
-/* Same driver/wiring as the reference. ENA is optional: leave it
-   unconnected (USE_ENABLE 0) and the TB6600 stays enabled. */
-#define DRUM_USE_MOTOR               1
+/* --- TB6600 + NEMA17 bean dispenser ------------------------------------ */
+/* Post-roast bean dispenser, same driver/wiring as the reference. ENA is
+   optional: leave it unconnected (USE_ENABLE 0) and the TB6600 stays enabled. */
+#define DISPENSER_USE_MOTOR          1
 #define CONF_TB6600_USE_ENABLE       0
 #define CONF_TB6600_ENABLE_ACTIVE_LOW 0
 #define CONF_TB6600_BOOT_ENABLE      1
 #define CONF_TB6600_INVERT_DIR       0
 #define CONF_TB6600_FULL_STEPS_PER_REV 200
 #define CONF_TB6600_MICROSTEPS       16    // must match TB6600 DIP switches
-#define DRUM_SPEED_SPS               800.0f  // steps/s while roasting/cooling
-#define DRUM_ACCEL_SPS2              1600.0f // steps/s^2
+#define DISPENSER_SPEED_SPS          800.0f  // steps/s while dispensing
+#define DISPENSER_ACCEL_SPS2         1600.0f // steps/s^2
 #define CONF_TB6600_MIN_PULSE_US     10
 
 /* A slow 1-revolution test, used by the diagnostics screen if needed. */

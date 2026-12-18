@@ -54,6 +54,11 @@ struct HmiData {
   uint8_t evCount;
   uint8_t evSerial;
 
+  /* last roast-calibration capture received from the controller */
+  LinkCalCapture cal;
+  bool haveCal;
+  uint32_t calSerial;
+
   /* operator inputs not yet (or just) sent */
   uint8_t selProfile;    // LINK_PROFILE_NONE when nothing is selected
   uint8_t selMode;       // MODE_MANUAL / MODE_AUTO
@@ -73,11 +78,13 @@ void hmiInit();
 void hmiOnState(const LinkState &st, uint32_t nowMs);
 void hmiOnAck(const LinkAck &ack, uint32_t nowMs);
 void hmiOnEvent(const LinkEvent &ev, uint32_t nowMs);
+void hmiOnCalCapture(const LinkCalCapture &cap, uint32_t nowMs);
 
 /* Called from the LVGL task. Each returns a consistent copy. */
 void hmiSnapshot(LinkState &st, bool &connected, uint8_t &serial);
 bool hmiCopyAck(LinkAck &ack, uint8_t &serial);
 uint8_t hmiCopyEvents(HmiEvent *out, uint8_t maxOut);
+bool hmiCopyCalCapture(LinkCalCapture &cap, uint32_t &serial);
 
 /* Link watchdog: called by the transport when a state frame is overdue. */
 void hmiSetConnected(bool connected);
@@ -100,6 +107,13 @@ const char *hmiStageMethodText(uint8_t m);
 const char *hmiModeText(uint8_t m);
 const char *hmiTempQualityText(uint8_t q);
 const char *hmiColorStatusText(uint8_t c);
+/* Plain-language dashboard wording. The roast score is a browning proxy, not
+   a calibrated colour measurement; the gas value is a sensor response, not a
+   chemical aroma identification. These helpers only translate the existing
+   readings for an operator who has no instrument background. */
+const char *hmiBeanColourShortText(uint8_t score);  // fits the dashboard card
+const char *hmiBeanColourText(uint8_t score);       // full friendly name
+const char *hmiAromaText(int32_t gasOhmMilli);      // gas-response hint
 const char *hmiEventText(uint8_t type);
 
 /* "TEMP_INVALID,ESTOP" — never longer than n bytes, always NUL terminated. */

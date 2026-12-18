@@ -13,9 +13,9 @@
  *   screen_manager.*     screen lifecycle and navigation
  *   boot_screen.*        splash with the UART port and the link state
  *   dashboard_screen.*   live roast: temperature, RoR, duty, stage, actions
- *   control_screen.*     profile, mode, setpoint, manual duty, fan, stage
+ *   control_screen.*     profile, mode, duty, drum relay, dispenser, stage
  *   analytics_screen.*   temperature/target, RoR, colour and gas curves
- *   diagnostics_screen.* link, inputs, faults, events, motor test, fault reset
+ *   diagnostics_screen.* link, inputs, faults, events, dispenser/relay tests
  *   alert_popup.*        safety trips, refusals, endpoint, completion
  *   ui_theme.h           geometry, palette, fonts
  *   ui_styles.*          shared LVGL styles and widget helpers
@@ -50,6 +50,7 @@
 #include <lvgl.h>
 
 #include "alert_popup.h"
+#include "calibration_store.h"
 #include "hmi_data.h"
 #include "serial_link.h"
 #include "lvgl_v8_port.h"
@@ -82,6 +83,7 @@ void setup() {
   }
 
   hmiInit();
+  calStoreInit();
 
   /* Transport first: the panel beacons while the display is still coming up,
      and a display failure does not leave a dead controller thinking it has a

@@ -10,16 +10,17 @@
 /*
  * HeaterSafety — actuator outputs and every on-board interlock.
  *
- * This class owns the heater SSR pins, the fan SSR pin, the E-stop input, the
- * link watchdogs and the fault latches. service() must be called on EVERY
- * loop() pass: it is the single place that decides whether the heater may be
- * energised, and it drives the pins from that decision — including the
- * time-proportioning phase — so an interlock takes effect within one loop
- * pass of the condition becoming visible, without waiting for any command.
+ * This class owns the heater SSR pins, the D8 roasting-drum relay pin, the
+ * E-stop input, the link watchdogs and the fault latches. service() must be
+ * called on EVERY loop() pass: it is the single place that decides whether the
+ * heater may be energised, and it drives the pins from that decision —
+ * including the time-proportioning phase — so an interlock takes effect
+ * within one loop pass of the condition becoming visible, without waiting
+ * for any command.
  *
- * The heater and the fan have separate SSRs. The heater duty is
- * time-proportioned here; the fan SSR is on/off only (no PWM), so any
- * non-zero fan request runs the fan at full speed.
+ * The heater and the roasting-drum relay are separate outputs. The heater
+ * duty is time-proportioned here; the D8 relay is on/off only (no PWM), so a
+ * non-zero request runs the 37 rpm DC drum motor at full speed.
  *
  * Heater authority comes from either link:
  *   - the HMI (UART Serial1): the normal operator path. Silence for
@@ -63,7 +64,10 @@ class HeaterSafety {
   /* Raw on/off for the serial service path: duty 100/0. The serial host does
      its own time-proportioning by toggling, so no phase is imposed here. */
   void setHeaterRequest(bool on);
-  void setFan(uint8_t percent);
+  /* D8 active-low relay for the 37 rpm roasting-drum DC motor. On/off only:
+     no PWM. The caller drives it during live roasts and for idle-only manual
+     tests; every fault/link gate is enforced by the caller and service(). */
+  void setDrumRelay(bool on);
   void engageEstop();       // software E-stop (HMI command)
   bool resetFaults();       // refused while latched and hot
   const char *resetRefusal() const;
@@ -87,8 +91,9 @@ class HeaterSafety {
   bool heaterOutput() const { return _outputOn; }
   bool heaterRequested() const { return _duty > 0.0f; }
   float dutyRequest() const { return _duty; }
-  bool fanOutput() const { return _fanOn; }     // actual fan SSR state
-  uint8_t fanPercent() const { return _fanPct; }  // 0 or 100 (SSR is on/off)
+  bool probeValid() const { return !isnan(_probeC); }
+  bool drumRelayOutput() const { return _drumOn; }  // actual D8 relay state
+  uint8_t drumPercent() const { return _drumPct; }  // 0 or 100 (on/off only)
   bool estopLatched() const { return _estopLatched; }
   bool localOverTemp() const { return _localOverTemp; }
   bool overTempLatched() const { return _overTempLatch; }
@@ -110,7 +115,7 @@ class HeaterSafety {
 
  private:
   void applyOutput(bool on);
-  void writeFan(uint8_t percent);
+  void writeDrumRelay(bool on);
   bool relayPhaseOn(uint32_t nowMs) const;
 
   /* Polarity and boot state come from CONF.h, so a wiring change is a config
@@ -119,8 +124,8 @@ class HeaterSafety {
                           CONF_SSR1_BOOT_ON != 0};
   ActuatorOutput _heater2{PIN_SSR_HEATER_2, CONF_SSR2_ACTIVE_HIGH != 0,
                           CONF_SSR2_BOOT_ON != 0};
-  ActuatorOutput _fan{PIN_SSR_FAN, CONF_RELAY_ACTIVE_HIGH != 0,
-                      CONF_RELAY_BOOT_ON != 0};
+  ActuatorOutput _drumRelay{PIN_RELAY_DRUM, CONF_DRUM_RELAY_ACTIVE_HIGH != 0,
+                            CONF_DRUM_RELAY_BOOT_ON != 0};
 
   float _duty = 0.0f;       // requested duty; cleared by every trip
   bool _outputOn = false;   // actual pin state
@@ -134,8 +139,8 @@ class HeaterSafety {
   bool _hostWasAlive = false;   // a serial host has recently been active
   bool _hostTimedOut = false;   // serial watchdog fired while that host was live
   float _probeC = NAN;          // NAN until the first valid reading
-  uint8_t _fanPct = 0;          // effective fan output: 0 or 100
-  bool _fanOn = false;          // actual fan SSR state
+  uint8_t _drumPct = 0;         // effective drum relay output: 0 or 100
+  bool _drumOn = false;         // actual D8 relay state
   uint32_t _lastHostFrameMs = 0;
   uint32_t _lastHmiFrameMs = 0;
   uint32_t _estopDebounceMs = 0;

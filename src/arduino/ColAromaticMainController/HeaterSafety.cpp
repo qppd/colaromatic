@@ -3,7 +3,7 @@
 void HeaterSafety::begin() {
   _heater1.begin();
   _heater2.begin();
-  _fan.begin();
+  _drumRelay.begin();
 
   /* Active-low dry contact to GND, internal pull-up enabled. The pin has no
      special boot function on the Mega, so it cannot hold the board in reset. */
@@ -127,12 +127,11 @@ void HeaterSafety::setHeaterRequest(bool on) {
   }
 }
 
-void HeaterSafety::setFan(uint8_t percent) {
-  /* The fan is switched by its own SSR: on/off only, no PWM. Any non-zero
-     request runs it at full speed; the stored value is the effective output
-     so telemetry cannot claim a fan speed the hardware does not produce. */
-  _fanPct = (percent > 0) ? 100 : 0;
-  writeFan(_fanPct);
+void HeaterSafety::setDrumRelay(bool on) {
+  /* The roasting drum uses the active-low D8 relay: on/off only, no PWM.
+     Telemetry reports the effective output (0 or 100), never a speed. */
+  _drumPct = on ? 100 : 0;
+  writeDrumRelay(on);
 }
 
 void HeaterSafety::engageEstop() {
@@ -228,7 +227,7 @@ void HeaterSafety::applyOutput(bool on) {
   _heater2.set(on);
 }
 
-void HeaterSafety::writeFan(uint8_t percent) {
-  _fanOn = (percent > 0);
-  _fan.set(_fanOn);
+void HeaterSafety::writeDrumRelay(bool on) {
+  _drumOn = on;
+  _drumRelay.set(on);
 }

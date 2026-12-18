@@ -5,9 +5,9 @@
 /*
  * One digital output with a configurable active level.
  *
- * Used for the two heater SSRs (active HIGH) and the fan relay board
- * (active LOW). The class hides the polarity, so callers only ever say
- * on()/off() and a wiring change is a CONF.h change, not a code change.
+ * Used for the two heater SSRs (active HIGH) and the active-low D8
+ * roasting-drum relay. The class hides the polarity, so callers only ever
+ * say on()/off() and a wiring change is a CONF.h change, not a code change.
  *
  * begin() drives the inactive level BEFORE switching the pin to OUTPUT: an
  * active-low relay would otherwise see a brief LOW on a floating pin and

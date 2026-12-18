@@ -38,9 +38,18 @@
 #define GEN_HEATER_MAX_PCT        (100.0f)
 #define GEN_DUTY_CEILING_PCT      (30.0f)  /* min(commissioning_max_pct, max_pct) while hardware_verified=false */
 
+/* --- demo roast mode ---------------------------------------------------- */
+/* 1 = timer roast demo. The profile/species timer table in
+   GenTimerProfiles.h drives the roast stages, heater duty, endpoint and
+   cooling. The colour, acoustic and gas sensors keep reporting and logging,
+   but they no longer decide the stage or the heater. Set to 0 to restore the
+   sensor/PID-driven engine path. */
+#define GEN_TIMER_ROAST_DEMO      (1)
+
 /* --- actuators --- */
-#define GEN_ROAST_FAN_PCT         (70)
-#define GEN_COOLING_FAN_PCT       (100)
+/* D8 active-low relay: 37 rpm DC roasting-drum motor, on/off only (no PWM).
+   It runs continuously while a roast is live (RUNNING, HOLD, COOLING). */
+#define GEN_ROAST_DRUM_ON         (1)
 
 /* --- cooling phase --- */
 #define GEN_COOLING_MIN_S         (60.0f)

@@ -11,11 +11,12 @@ been flashed, and nothing in this document is a hardware measurement.
 | `ColAromatic.ino` | `setup()` and `loop()`; wires the components together |
 | `PINS.h` | every GPIO assignment — the single source of truth |
 | `CONF.h` | every timing, threshold and protocol constant |
-| `HeaterSafety.h/.cpp` | heater/fan SSR outputs, E-stop, over-temperature, host watchdog |
+| `HeaterSafety.h/.cpp` | heater SSR + active-low D8 roasting-drum relay outputs, E-stop, over-temperature, both link watchdogs and latches |
+| `Tb6600Nema17.h/.cpp` | TB6600 stepper driver + NEMA17 bean dispenser (post-roast/idle only, single direction) |
 | `HostLink.h/.cpp` | the ASCII serial protocol ([doc 05](05_serial_protocol.md)) |
 | `ThermocoupleSensor.h/.cpp` | MAX6675 K-type probe over SPI (raw, no library) |
 | `ColorSensor.h/.cpp` | TCS3200 light-to-frequency sampling |
-| `EnoseSensor.h/.cpp` | BME688 gas sensor over I²C |
+| `EnoseSensor.h/.cpp` | BME688 gas sensor over software SPI (CS=10, MOSI=11, MISO=12, SCK=13, sample wiring) |
 | `AcousticSensor.h/.cpp` | envelope microphone, disabled until calibrated |
 
 To change a pin, edit `PINS.h`. To change a threshold, a cadence or a protocol
@@ -103,9 +104,10 @@ line noise cannot keep a dead host looking alive.
 3. Confirm the TCS3200 output can drive the OUT pin chosen in `PINS.h`.
 4. Confirm the BME688 sits cooler than `enose_max_c` and away from condensation
    and particulates.
-5. **Determine the SSR type.** Zero-cross SSRs suit the heater's
-   time-proportioning. Random-fire and phase-angle SSRs do not. The fan has its
-   own SSR and is switched on/off only.
+5. **Determine the SSR/relay type.** Zero-cross SSRs suit the heater's
+   time-proportioning. Random-fire and phase-angle SSRs do not. The active-low
+   D8 relay drives the 37 rpm DC roasting-drum motor and is switched on/off
+   only (no PWM).
 6. Measure the mains voltage, heater current and inrush; size the fuse,
    wiring and heatsink for them.
 7. Confirm a **hardware** thermal cutoff removes heater power without the
@@ -113,8 +115,10 @@ line noise cannot keep a dead host looking alive.
 8. Confirm the E-stop works with the harness connected and disconnected.
 9. Confirm the host ceiling is respected on the board and that duty never
    exceeds it.
-10. Confirm fan and drum-motor loads are isolated from the ESP32 supply and
-    that the fan SSR is rated for the motor's inrush.
+10. Confirm the roasting-drum DC motor (D8 relay) and TB6600/NEMA17 bean
+    dispenser are isolated from the controller supply and that the D8 relay is
+    rated for the drum motor's inrush. Confirm the D8 relay defaults OFF at
+    boot/reset and the dispenser never runs during a live roast.
 
 ## 6. Known firmware limitations
 
@@ -127,7 +131,10 @@ line noise cannot keep a dead host looking alive.
   burst and cannot be trusted without an audio survey of real roasts.
 * The BME688 reading blocks for roughly 200 ms and is therefore done once per
   report period, never in the interlock path.
-* No over-the-air update and no on-board logging: sessions live on the host.
+* No over-the-air update and no session logging. The controller keeps the
+  colour dark/bright baseline in EEPROM and the panel keeps aggregated
+  roast-stage calibration captures in NVS; roast telemetry itself is not
+  recorded.
 
 ## 7. HMI panel firmware
 
@@ -145,9 +152,11 @@ client for `LinkFrames.h`, connected to the controller by a plain ASCII UART.
 | `screen_manager.h/.cpp` | screen lifecycle: the outgoing screen is deleted before the incoming one is built, so two full screens never share the 48 kB LVGL heap |
 | `boot_screen.*` | splash with the UART port and the link state |
 | `dashboard_screen.*` | gauge, RoR, duty, stage, session timer, one-tap actions |
-| `control_screen.*` | profile, mode, setpoint, manual duty, fan, stage confirm |
+| `control_screen.*` | profile, mode, setpoint, manual duty, D8 drum relay toggle, post-roast dispenser button, stage confirm |
 | `analytics_screen.*` | temperature/target, RoR, colour and gas curves |
-| `diagnostics_screen.*` | link, inputs, faults, events, motor test, fault reset |
+| `diagnostics_screen.*` | link, inputs, faults, events, TB6600 bean-dispenser controls, manual heater/D8 drum relay toggles, fault reset, sensor-calibration entry |
+| `calibration_screen.*` | TCS3200 dark/bright baseline, BME688 check, per-profile stage captures, reset confirmation, separate profile/duty/MANUAL/START/STOP roast bar |
+| `calibration_store.*` | NVS-backed per-profile/per-stage capture aggregation (magic/version blob) |
 | `alert_popup.*` | trips, refusals, endpoint, completion |
 | `ui_theme.h`, `ui_styles.*` | geometry, palette, fonts, shared widgets |
 | `LinkFrames.h` | copy of the controller's contract — must stay identical |
@@ -198,10 +207,20 @@ deliberate.
   number. The firmware uses fixed-point helpers in `ui_format.h` and frees the
   old screen before building the next one (see `screen_manager.cpp`).
 
-### Not verified
+Build check used for the panel (Arduino-ESP32 3.0.5, LVGL 8.4.0,
+ESP32_Display_Panel 1.0.0):
 
-This sketch has never been compiled or flashed either (no toolchain on the
-build machine used for this change). `esp_panel_board_custom_conf.h` is the
+```
+arduino-cli compile --fqbn esp32:esp32:esp32s3 src/esp/ColAromaticHMI
+```
+
+Calibration records live in the `colcal` NVS namespace; clearing the panel's
+NVS or reflashing with an erase clears them.
+
+### Not hardware-verified
+
+The panel sketch builds with the toolchain/versions above, but has not been
+flashed or bench-tested in this change. `esp_panel_board_custom_conf.h` is the
 reference project's **Waveshare ESP32-S3-Touch-LCD-7 (800×480)** configuration,
 which matches the 7" panel named in this project. The panel has no SD-card
 writer: controller events are shown on the diagnostics screen and are not

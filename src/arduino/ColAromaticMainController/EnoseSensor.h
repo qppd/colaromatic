@@ -14,14 +14,16 @@
  * never in the interlock path: a BME688 reading takes on the order of 200 ms
  * and must not delay a heater trip (CONF.h REPORT_PERIOD_MS).
  *
- * The Mega uses the hardware I2C bus (20/21). BME_USE_I2C in CONF.h is fixed
- * to 1 for this board; the software-SPI wiring of the reference is not used.
+ * Uses the sample wiring: software SPI on CS=10, MOSI=11, MISO=12, SCK=13
+ * (BME_USE_I2C=0 in CONF.h), matching the working reference. Hardware I2C on
+ * 20/21 remains available by setting BME_USE_I2C=1.
  *
  * The gas response is raw sensor response, not an aroma identity, and stays
  * DEGRADED (flag 1) until the warm-up placeholder expires.
  */
 class EnoseSensor {
  public:
+  EnoseSensor();
   bool begin();
   void update(uint32_t nowMs);
 
@@ -37,7 +39,7 @@ class EnoseSensor {
  private:
   void invalidate();
 
-  Adafruit_BME680 _bme = Adafruit_BME680(&Wire);
+  Adafruit_BME680 _bme;
   bool _ready = false;
   float _gasOhm = NAN;
   float _tempC = NAN;

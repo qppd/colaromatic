@@ -34,8 +34,8 @@ faults and the controller event list are all there.
 | Colour status `invalid` | clear channel outside `[GEN_COLOR_MIN_HZ, GEN_COLOR_MAX_HZ]` — too dark, too bright, or wiring fault | clean the window, check illumination and the sensor supply | status returns to `uncalibrated` |
 | Colour status `uncalibrated` | **expected** — no calibration exists (docs/07) | none | status stays `uncalibrated` until §3 of docs/07 is done |
 | Colour values drift during a roast | window fouling, lamp drift, smoke scatter | clean the window | re-measure before/after and compare the ratio |
-| Gas values `--` / `ERR,BME_INIT_FAIL` | I²C address (0x76/0x77), pull-ups, damaged sensor | try the other address; scan the bus | `E` frames with flag `0` |
-| `ERR,BME_READ_FAIL` | transient I²C failure | check bus length and pull-ups | `E` frames return to flag `0` or `1` |
+| Gas values `--` / `ERR,BME_INIT_FAIL` | BME688 wiring (firmware uses sample software SPI: CS=10, MOSI=11, MISO=12, SCK=13), power, damaged sensor | check those four pins and that no other device drives pin 13; `BME_USE_I2C=0` in `CONF.h` | `E` frames with flag `0` |
+| `ERR,BME_READ_FAIL` | transient SPI failure | check wiring/contacts on 10–13 | `E` frames return to flag `0` or `1` |
 | `F_ENOSE_HOT` warning | sensor above its limit | improve the sampling arrangement — **warning only**, the heater is not interlocked on it | warning clears |
 
 ## 3. Control and heater
@@ -44,14 +44,19 @@ faults and the controller event list are all there.
 |---|---|---|---|
 | Duty stays at 0 % in AUTOMATIC | no usable colour reading (falls back to the trajectory/operator target), no RoR yet, or an interlock removed authority | check Diagnostics for active faults; check the quality line | duty rises once inputs are valid and faults are clear |
 | AUTOMATIC refuses to start | the profile is `PROVISIONAL` and `autoEligible = 0` — **all 12 are** | use MANUAL; automatic needs a validated profile (docs/01 §B) | refusal popup states the reason |
+| Duty does not follow the slider | the build is in timer demo mode (`GEN_TIMER_ROAST_DEMO = 1`); the profile row owns the duty and the slider is only a **cap** | edit the row in `GenTimerProfiles.h` to change the schedule, or set the switch to 0 to restore manual/PID | stage card reads `timer`; duty changes at the 45 %/75 % band edges, not with the slider |
+| Stage changes at odd moments | timer demo mode advances stages on the profile clock, not on sensors | expected; compare the elapsed time with the row | stage card reads `timer` and `METHOD_TIMER` appears in the event log |
+| Roast drops into cooling by itself | timer demo mode ends at `dropS` with no operator confirmation | expected; the timer profile is the endpoint | cooling event names `profile_timer_complete` |
 | Duty is capped below what you asked | the effective ceiling (commissioning cap, profile limit) — the panel cannot raise it | read the ceiling the controller reports; it only moves after the electrical review | applied duty ≤ ceiling on the dashboard tile |
 | Temperature never reaches the target | ceiling too low for the plant | verify with a fixed-duty baseline; raise the ceiling only after the electrical review | plateau temperature vs duty |
 | Temperature overshoots badly | untuned PID, unvalidated fuzzy surface, or a much faster plant than assumed | switch to MANUAL for the rest of the run; re-tune per docs/06 §6 | step-response record |
 | Duty oscillates rapidly | control period too short, or minimum on/off too small | lengthen the control period, or increase `GEN_HEATER_MIN_ON_MS`/`MIN_OFF_MS` | steadier relay on-time |
 | Relay does not follow the command | SSR wiring, drive level, wrong SSR type, stuck contact | **SAFETY** remove mains and inspect; verify with a lamp load | commanded vs observed on a scope or lamp |
-| Fan does not run during cooling | fan SSR wiring, supply, or stuck SSR | **SAFETY** stop and inspect; do not leave a hot batch hot | air movement at the exhaust; falling temperature |
-| Fan speed cannot be varied | expected: the fan SSR is on/off, any non-zero command is full speed | none — this is hardware, not a setting | serial `H` frame fan field is `0` or `100` |
-| Commands from the serial port are refused with `SESSION_ACTIVE` | a roast session owns the heater; the service port may not drive outputs during one | stop the session, or use the panel | refusal clears when the session ends |
+| Drum motor does not run during roasting or cooling | D8 active-low relay wiring, 37 rpm DC motor supply, or stuck relay | **SAFETY** stop and inspect; do not leave a hot batch unmixed | drum motion and relay state on `H`/panel (`DRUM ON`); falling temperature |
+| Drum motor speed cannot be varied | expected: D8 relay is on/off and the DC motor runs at its supply speed | none - this is hardware, not a setting | serial/panel drum field is `0` or `100` |
+| Bean dispenser does not start | a roast is still live, a fault is latched, or the controller is not in `DONE`/idle | wait for cooling to finish and clear latches; use Diagnostics **BEAN DISPENSER** for a bench test | `DISPENSE` button appears on Control only in `DONE`; Diagnostics shows `dispensing` and sps |
+| Bean dispenser stops by itself | live roast started, latch/E-stop engaged, or both command links went quiet | investigate the fault/link; the controller clears manual dispenser requests by design | event log and Diagnostics fault/link state |
+| Commands from the serial port are refused with `SESSION_ACTIVE` | a roast session owns the heater and D8 drum relay; the service port may not drive the heater, drum relay or dispenser during one | stop the session, or use the panel | refusal clears when the session ends |
 | Machine will not heat at all, ever | no independent thermal cutoff installed (**SAFETY** — do not work around it), or a latched fault | read Diagnostics; install the cutoff before any energising test | faults clear; `relay` toggles on the `H` frame |
 
 ## 4. Safety faults

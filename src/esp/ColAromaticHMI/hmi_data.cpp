@@ -46,6 +46,15 @@ void hmiOnAck(const LinkAck &ack, uint32_t nowMs) {
   portEXIT_CRITICAL(&s_mux);
 }
 
+void hmiOnCalCapture(const LinkCalCapture &cap, uint32_t nowMs) {
+  (void)nowMs;
+  portENTER_CRITICAL(&s_mux);
+  hmi.cal = cap;
+  hmi.haveCal = true;
+  hmi.calSerial++;
+  portEXIT_CRITICAL(&s_mux);
+}
+
 void hmiOnEvent(const LinkEvent &ev, uint32_t nowMs) {
   portENTER_CRITICAL(&s_mux);
   /* Shift the log down: index 0 is always the newest. */
@@ -84,6 +93,16 @@ bool hmiCopyAck(LinkAck &ack, uint8_t &serial) {
   have = hmi.haveAck;
   ack = hmi.ack;
   serial = hmi.ackSerial;
+  portEXIT_CRITICAL(&s_mux);
+  return have;
+}
+
+bool hmiCopyCalCapture(LinkCalCapture &cap, uint32_t &serial) {
+  bool have;
+  portENTER_CRITICAL(&s_mux);
+  have = hmi.haveCal;
+  cap = hmi.cal;
+  serial = hmi.calSerial;
   portEXIT_CRITICAL(&s_mux);
   return have;
 }
@@ -188,6 +207,7 @@ const char *hmiStageMethodText(uint8_t m) {
     case METHOD_PROFILE_ENDPOINT: return "profile";
     case METHOD_ACOUSTIC: return "acoustic";
     case METHOD_SESSION: return "session";
+    case METHOD_TIMER: return "timer";
     default: return "unknown";
   }
 }
@@ -216,6 +236,44 @@ const char *hmiColorStatusText(uint8_t c) {
   }
 }
 
+/* Thresholds mirror CONF_ROAST_*_SCORE in the controller's CONF.h. They are
+   intentionally kept here as plain-language labels only; the controller still
+   owns the raw score and the calibration state. */
+const char *hmiBeanColourShortText(uint8_t score) {
+  if (score == LINK_ROAST_SCORE_NA) return "--";
+  if (score >= 82) return "GREEN";
+  if (score >= 65) return "YELLOW";
+  if (score >= 48) return "CINNAMON";
+  if (score >= 32) return "CITY";
+  if (score >= 16) return "FULL CITY";
+  if (score >= 5) return "VIENNA";
+  return "FRENCH";
+}
+
+const char *hmiBeanColourText(uint8_t score) {
+  if (score == LINK_ROAST_SCORE_NA) return "--";
+  if (score >= 82) return "GREEN / RAW";
+  if (score >= 65) return "YELLOWING";
+  if (score >= 48) return "CINNAMON BROWN";
+  if (score >= 32) return "CITY / MEDIUM";
+  if (score >= 16) return "FULL CITY";
+  if (score >= 5) return "VIENNA / DARK";
+  return "FRENCH / VERY DARK";
+}
+
+/* Gas resistance is a response, not a chemical aroma identification. The
+   bands are deliberately simple operator hints and are labelled as such in the
+   dashboard. Lower resistance means a stronger VOC response. */
+const char *hmiAromaText(int32_t gasOhmMilli) {
+  if (gasOhmMilli <= 0) return "--";
+  if (gasOhmMilli < 20000000L) return "SMOKY / SHARP";
+  if (gasOhmMilli < 50000000L) return "DARK ROAST";
+  if (gasOhmMilli < 100000000L) return "CARAMEL / NUTTY";
+  if (gasOhmMilli < 200000000L) return "MALTY / BREAD";
+  if (gasOhmMilli < 500000000L) return "GRASSY / GREEN";
+  return "CLEAN AIR";
+}
+
 const char *hmiEventText(uint8_t type) {
   switch (type) {
     case EV_STAGE_CHANGE: return "STAGE";
@@ -228,7 +286,9 @@ const char *hmiEventText(uint8_t type) {
     case EV_ROAST_HEARTBEAT: return "HEARTBEAT";
     case EV_COOLING_UNVERIFIED: return "COOL?";
     case EV_HEATER_COMMAND: return "HEATER";
-    case EV_MOTOR: return "MOTOR";
+    case EV_DISPENSER: return "DISP";
+    case EV_CAL_CAPTURE: return "CAL";
+    case EV_DRUM_RELAY: return "DRUM";
     default: return "EVENT";
   }
 }

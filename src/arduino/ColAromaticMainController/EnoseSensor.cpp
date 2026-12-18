@@ -2,15 +2,26 @@
 
 #include <Wire.h>
 
+EnoseSensor::EnoseSensor()
+#if BME_USE_I2C
+    : _bme(&Wire)
+#else
+    : _bme(PIN_BME_CS, PIN_BME_MOSI, PIN_BME_MISO, PIN_BME_SCK)
+#endif
+{
+}
+
 bool EnoseSensor::begin() {
+#if BME_USE_I2C
   /* Mega hardware I2C is fixed to 20 (SDA) / 21 (SCL); Wire.begin() with no
      arguments uses those pins. */
-#if BME_USE_I2C
   Wire.begin();
-#endif
-
   _ready = _bme.begin(ENOSE_I2C_ADDR_LOW) ||
            _bme.begin(ENOSE_I2C_ADDR_HIGH);
+#else
+  /* Software SPI on the sample wiring (CS=10, MOSI=11, MISO=12, SCK=13). */
+  _ready = _bme.begin();
+#endif
   if (!_ready) {
     _flag = 2;
     _fault = "BME_INIT_FAIL";

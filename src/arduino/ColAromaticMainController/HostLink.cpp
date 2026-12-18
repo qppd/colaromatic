@@ -35,9 +35,25 @@ void HostLink::parse(const String &line, Command &cmd) {
   if (line.startsWith("SET,HEATER,")) {
     cmd.type = Command::SET_HEATER;
     cmd.heaterOn = line.substring(11).toInt() != 0;
+  } else if (line.startsWith("SET,SSR,")) {
+    /* Alias: the SSR is the heater output. */
+    cmd.type = Command::SET_HEATER;
+    cmd.heaterOn = line.substring(8).toInt() != 0;
   } else if (line.startsWith("SET,FAN,")) {
     cmd.type = Command::SET_FAN;
     cmd.fanPct = (uint8_t)constrain(line.substring(8).toInt(), 0, 100);
+  } else if (line.startsWith("SET,DRUM,") ||
+             line.startsWith("SET,MOTOR,") ||
+             line.startsWith("SET,RELAY,")) {
+    /* D8 roasting-drum relay (active LOW): 0 = off, non-zero = on. */
+    cmd.type = Command::SET_MOTOR_RELAY;
+    cmd.motorRelayOn =
+        line.substring(line.lastIndexOf(',') + 1).toInt() != 0;
+  } else if (line.startsWith("SET,DISPENSE,")) {
+    /* TB6600/NEMA17 bean dispenser: 0 = stop, 1 = run. */
+    cmd.type = Command::SET_DISPENSER;
+    cmd.dispenserOn =
+        line.substring(line.lastIndexOf(',') + 1).toInt() != 0;
   } else if (line.startsWith("SET,AUDIO,")) {
     cmd.type = Command::SET_AUDIO;
     int value = line.substring(10).toInt();
@@ -111,7 +127,7 @@ void HostLink::reportStatus(uint32_t nowMs, bool hostLinkAlive) {
   _stream->print(',');
   _stream->print(_safety->heaterOutput() ? 1 : 0);
   _stream->print(',');
-  _stream->print(_safety->fanPercent());
+  _stream->print(_safety->drumPercent());
   _stream->print(',');
   _stream->print(_safety->estopLatched() ? 1 : 0);
   _stream->print(',');

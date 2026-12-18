@@ -15,6 +15,7 @@
  *     S,<32 numeric fields>      telemetry snapshot (see sendStateLine)
  *     A,<seq>,<faults>,<result>,<opcode>,<text>
  *     V,<sessionMs>,<value>,<type>,<a>,<b>,<text>
+ *     K,<26 numeric fields>      roast-calibration capture (LinkCalCapture)
  *
  *   panel -> controller
  *     B,<uptimeMs>,<version>     proof-of-life beacon
@@ -54,6 +55,7 @@ class HmiLink {
                uint16_t faults, const char *text);
   void sendEvent(uint8_t type, uint8_t a, uint8_t b, uint16_t value,
                  uint32_t sessionMs, const char *text);
+  void sendCapture(const LinkCalCapture &cap);
 
   bool linkOk(uint32_t nowMs) const {
     return _heard && (nowMs - _lastRxMs) < LINK_TIMEOUT_MS;

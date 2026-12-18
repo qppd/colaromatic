@@ -18,9 +18,10 @@ src/esp/ColAromatic/   Main controller firmware (ESP32 38-pin)
   PINS.h               GPIO pin assignments (single source of truth)
   CONF.h               Firmware timing/threshold constants
   GenConfig.h          timing/threshold table (formerly generated; now hand-maintained)
+  GenTimerProfiles.h   per-profile timer schedule for the demo roast mode
   GenFuzzy.h           fuzzy rule table (formerly generated; now hand-maintained)
   GenProfiles.h        12 roast profiles (formerly generated; now hand-maintained)
-  HeaterSafety.*       heater/fan SSR outputs, E-stop, watchdog, latches
+  HeaterSafety.*       heater SSR + active-low D8 roasting-drum relay, E-stop, watchdogs, latches
   RoastControl.*       Session states, RoR, stages, duty shaping
   Fuzzy.*              Mamdani fuzzy inference engine
   HmiLink.*            ESP-NOW link to HMI touch panel
@@ -76,7 +77,7 @@ All GPIO assignments are in [`src/esp/ColAromatic/PINS.h`](src/esp/ColAromatic/P
 | TCS3200 (color sensor) | S0=32, S1=33, S2=27, S3=14, OUT=34, LED=25 |
 | BME688 (gas sensor) | SDA=21, SCL=22 |
 | Heater SSR | 26, 13 (optional second channel) |
-| Fan SSR | 23 (on/off only, no PWM; GPIO 4 is a strapping pin and stays free) |
+| Roasting-drum relay (D8, active-low) + TB6600/NEMA17 dispenser | relay: 8 on/off only; dispenser ENA/DIR/STEP = 3/4/5 (post-roast/idle only) |
 | E-stop | GPIO=16 (active low, internal pull-up) |
 | Status LED | GPIO=2 |
 | Microphone | ADC1_CH0=36 |
@@ -94,14 +95,26 @@ See [docs/05_serial_protocol.md](docs/05_serial_protocol.md) for frame formats.
   A separately wired thermal cutoff is required.
 - Every interlock evaluates on every loop pass: invalid thermocouple, stale
   reading, E-stop, over-temperature, RoR runaway, or link loss removes heater power.
-- The heater and the fan each have their own SSR. Heater duty uses
-  time-proportioning; the fan SSR is on/off only (no PWM), so a non-zero fan
-  command runs at full speed. Phase-angle SSRs must NOT be driven this way.
+- The heater has its own SSR, driven with time-proportioning. The 37 rpm
+  roasting-drum DC motor uses the active-low D8 relay on/off only (no PWM), so
+  it runs at full speed throughout `RUNNING`/`HOLD`/`COOLING`. Phase-angle
+  SSRs must NOT be driven this way.
+- The TB6600/NEMA17 bean dispenser is never driven during a live roast/cooling:
+  it is available only while idle/after `DONE`, stops on latches, E-stop or
+  quiet command links, and is single-direction only.
 
 ## Status
 
 PROVISIONAL FIRMWARE. Thresholds are engineering placeholders requiring
 calibration on real hardware. No heating element has been energized in testing.
+
+**Control law in the shipped build: timer schedule.** `GenConfig.h` sets
+`GEN_TIMER_ROAST_DEMO = 1`, so each bean/roast profile drives a fixed timeline
+from `GenTimerProfiles.h` — stage instants, heater duty bands, drop and cooling.
+The colour/gas/acoustic sensors still report to the dashboard and Curves but do
+not steer the heater. The colour→setpoint→PID engine (`ColorSetpoint`, `Pid`,
+`GenFuzzy.h`) is compiled only when that switch is 0, and is unvalidated in
+either case (docs/02 §3A, docs/06).
 
 ## Documentation
 

@@ -45,6 +45,8 @@ class ColorSensor {
   void resetCalibration();
 
  private:
+  void loadCalibration();
+  void saveCalibration();
   uint32_t readChannel(bool s2, bool s3);
   static void setFrequencyScaling(uint8_t percent);
   static uint8_t normalise(uint32_t freq, uint32_t dark, uint32_t bright);

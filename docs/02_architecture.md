@@ -34,7 +34,7 @@ that replaced it.
 │  ┌────────────▼─────────────────────────────────────▼───────────────────────┐     │
 │  │ HeaterSafety   service() on EVERY loop pass: interlocks, latches, both    │     │
 │  │                link watchdogs, E-stop, zero-cross time-proportioning,    │     │
-│  │                and the only code that writes the heater/fan SSR pins      │     │
+│  │                and the only code that writes the heater/drum relay pins      │     │
 │  └───────────────────────────────────────────────────────────────────────────┘     │
 │                                                                                    │
 │  ┌── links ─────────────────────────────────────────────────────────────────┐     │
@@ -43,8 +43,8 @@ that replaced it.
 │  └───────────────────────────────────────────────────────────────────────────┘     │
 └────────────────────────────────────────────────────────────────────────────────────┘
                                 │
-                       heater SSR · fan SSR · E-stop input · MAX6675 · TCS3200 ·
-                       BME688 · microphone · status LED
+                       heater SSR · D8 drum relay · TB6600 dispenser · E-stop · MAX6675 ·
+                       TCS3200 · BME688 · microphone · status LED
 ```
 
 ## 1. Why the split is this way
@@ -62,10 +62,14 @@ that replaced it.
   REQ-FW-006).
 * **Profiles are data.** 12 combinations of bean variety × roast level live in
   `GenProfiles.h`; the control law is one implementation (REQ-PROF-001).
-* **Two loops in series.** Colour error sets the temperature setpoint (fuzzy
-  outer loop, `ColorSetpoint`); the setpoint sets the duty (PID inner loop,
-  `Pid`). Either loop has a defined fallback when its input is unusable
-  (REQ-CTRL-001, REQ-CTRL-003).
+* **The shipped control law is a timer schedule, not a feedback loop.** With
+  `GEN_TIMER_ROAST_DEMO = 1` (`GenConfig.h`) the profile selects a row of
+  `GenTimerProfiles.h`, and that row supplies the stage instants, the heater
+  duty bands, the drop and the cooling time. Colour, gas and acoustic sensors
+  keep sampling and reporting but never write to the heater command. The
+  colour→setpoint→PID chain (`ColorSetpoint`, `Pid`) is still compiled behind
+  `GEN_TIMER_ROAST_DEMO = 0`, and is the path the requirement set targets; it is
+  documented in docs/06 and is **not** what runs today.
 
 ## 2. Data flow of one control tick
 
@@ -85,7 +89,7 @@ loop() pass (as fast as the work allows; internal ticks are period-gated)
   │                                  operator setpoint → no automatic control
   │                          setpoint − filtered T ──► Pid.compute() → duty
   │                          duty ← shapeDuty(): ceiling, min duty, quantisation
-  ├─ 7  outputs: live session → setDutyRequest(dutyApplied), setFan(roast/cool)
+  ├─ 7  outputs: live session → setDutyRequest(dutyApplied), setDrumRelay(true)
   ├─ 8  session events → hmiLink.sendEvent()
   ├─ 9  telemetry report every REPORT_PERIOD_MS → hostLink.reportSensors()
   └─ 10 hmiLink.service(now, state) → STATE frame every LINK_STATE_PERIOD_MS
@@ -123,9 +127,32 @@ IDLE ──start──► RUNNING ──hold──► HOLD ──resume──►
 
 * `RUNNING` may be `MODE_MANUAL` (fixed duty) or `MODE_AUTO` (two-loop). A live
   session fixes both the mode and the profile: changing either is refused
-  (REQ-CTRL-005).
+  (REQ-CTRL-005). **In the shipped timer demo mode (`GEN_TIMER_ROAST_DEMO = 1`)
+  the mode field is inert** — `RoastControl::onControlTick` calls `timerDuty()`
+  regardless of `_mode`, and `RoastControl::start` skips the `autoEligible`
+  gate. The mode still round-trips over the link so the panel's picker behaves,
+  and it becomes live again the moment the switch is set to 0.
+
+### 3A. Timer roast demo mode
+
+`GenTimerProfiles.h` holds one `GenTimerProfile` row per `GenProfiles.h` entry,
+in the same order, guarded by a `static_assert` on the row count. Each row is
+read straight from the roast clock (`now - sessionStart`):
+
+| Call | Purpose |
+|---|---|
+| `RoastControl::checkTimerStage()` | walks the six stage instants in order; each one at or past its time advances the stage with `METHOD_TIMER` |
+| `RoastControl::checkTimerEndpoint()` | past `dropS` it calls `beginCooling()` — the timer demo has no pending-endpoint confirmation |
+| `RoastControl::timerDuty()` | picks `earlyDutyPct` under 45 % of `dropS`, `midDutyPct` to 75 %, `developmentDutyPct` above; a non-zero operator manual duty only lowers the result |
+
+Sensors still run: `RoastControl::onSensorTick` keeps the RoR/runaway check, and
+telemetry still carries temperature, colour score and gas resistance so the
+dashboard and Curves stay live. They are display-only by design. Tuning a roast
+means editing the row, not the code.
+
 * **Cooling is never skipped.** Ending a roast removes the heater and runs the
-  fan at full; a safety trip does the same thing (REQ-GUI-005).
+  roasting-drum relay on through cooling; a safety trip stops the drum relay and
+  runs cooling without heat (REQ-GUI-005).
 * Endpoint: maximum duration ends the run immediately; every other criterion
   raises a **pending endpoint** that the operator must confirm (REQ-STAGE-007).
 * `DONE` raises the completion popup only after the stopping conditions are met
@@ -149,8 +176,8 @@ IDLE ──start──► RUNNING ──hold──► HOLD ──resume──►
 
 There is deliberately **no path** in which the panel or the serial port can set
 the heater output directly while a session is live: `dispatchSerial` refuses
-`SET_HEATER`/`SET_FAN` with `SESSION_ACTIVE`, and `dispatchHmi` routes every
-duty request through `RoastControl::setDuty`.
+`SET_HEATER`/`SET_FAN`/`SET_DRUM`/`SET_DISPENSE` with `SESSION_ACTIVE`, and
+`dispatchHmi` routes every duty request through `RoastControl::setDuty`.
 
 ## 6. The two links
 

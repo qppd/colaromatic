@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "ColorSetpoint.h"
+#include "GenTimerProfiles.h"
 
 /* ------------------------------------------------------------------ text */
 
@@ -82,6 +83,28 @@ void RoastControl::service(const Sample &sample) {
 
   if (_state == ROAST_COOLING) {
     const float elapsedC = (float)(sample.nowMs - _coolingStartMs) / 1000.0f;
+#if GEN_TIMER_ROAST_DEMO
+    /* Timer demo: cooling is a fixed profile duration. The probe is still
+       sampled and reported, but it does not decide when cooling ends. */
+    const uint16_t coolingS =
+        (_profileIdx < GEN_PROFILE_COUNT)
+            ? GEN_TIMER_PROFILES[_profileIdx].coolingS
+            : (uint16_t)GEN_COOLING_MIN_S;
+    if (elapsedC >= (float)coolingS) {
+      _coolingTempOk = false;
+      _state = ROAST_DONE;
+      _stage = STAGE_DONE;
+      _stageMethod = METHOD_TIMER;
+      _stageConfirmed = true;
+      _dutyCmd = 0.0f;
+      _dutyApp = 0.0f;
+      pushEvent(EV_SESSION_END, 0, _endStatus, (uint16_t)elapsedC, _endReason);
+    } else if (sample.nowMs - _lastSensorMs >= GEN_SENSOR_PERIOD_MS ||
+               _lastSensorMs == 0) {
+      _lastSensorMs = sample.nowMs;
+      updateTemperature(sample);
+    }
+#else
     const bool verified = (_quality == TEMP_OK || _quality == TEMP_DEGRADED) && !isnan(_filtC);
     const bool coolEnough = verified && _filtC <= GEN_COOLING_TARGET_C;
     if ((elapsedC >= GEN_COOLING_MIN_S && coolEnough) ||
@@ -103,6 +126,7 @@ void RoastControl::service(const Sample &sample) {
       _lastSensorMs = sample.nowMs;
       updateTemperature(sample);
     }
+#endif
     return;
   }
 
@@ -261,6 +285,47 @@ void RoastControl::checkEndpoint(const Sample &sample, float elapsedS) {
      have; time is covered by max duration above. */
 }
 
+#if GEN_TIMER_ROAST_DEMO
+/* Timer demo stages. Every entry is an absolute second from START; zero means
+   the stage does not exist for that roast level. The table is per profile, so
+   Arabica/Robusta/Liberica/Excelsa and Light/Medium/Dark can all differ. */
+void RoastControl::checkTimerStage(float elapsedS) {
+  if (_stage == STAGE_DONE) return;
+  if (_profileIdx >= GEN_PROFILE_COUNT) return;
+  const GenTimerProfile &t = GEN_TIMER_PROFILES[_profileIdx];
+
+  struct TimerStageDef {
+    uint16_t atS;
+    uint8_t stage;
+    const char *text;
+  };
+  const TimerStageDef defs[] = {
+      {t.turningPointS, STAGE_TURNING_POINT, "timer_turning_point"},
+      {t.colourChangeS, STAGE_COLOR_CHANGE, "timer_colour_change"},
+      {t.firstCrackS, STAGE_FIRST_CRACK, "timer_first_crack"},
+      {t.mediumRoastS, STAGE_MEDIUM_ROAST, "timer_medium_roast"},
+      {t.secondCrackS, STAGE_SECOND_CRACK, "timer_second_crack"},
+      {t.darkRoastS, STAGE_DARK_ROAST, "timer_dark_roast"},
+  };
+
+  for (size_t i = 0; i < sizeof(defs) / sizeof(defs[0]); i++) {
+    const TimerStageDef &d = defs[i];
+    if (d.atS == 0) continue;
+    if (elapsedS < (float)d.atS) continue;
+    if (stageIdx(_stage) >= stageIdx(d.stage)) continue;
+    advanceStage(d.stage, METHOD_TIMER, false, 1.0f, false, _nowMs, d.text,
+                 true);
+  }
+}
+
+void RoastControl::checkTimerEndpoint(float elapsedS) {
+  if (_profileIdx >= GEN_PROFILE_COUNT) return;
+  if (elapsedS >= (float)GEN_TIMER_PROFILES[_profileIdx].dropS) {
+    beginCooling(_nowMs, "profile_timer_complete", "complete");
+  }
+}
+#endif  // GEN_TIMER_ROAST_DEMO
+
 /* ------------------------------------------------------- session control */
 
 float RoastControl::targetAt(float elapsedS) const {
@@ -282,6 +347,29 @@ float RoastControl::targetAt(float elapsedS) const {
   }
   return _setpointC;  // engine fallback: trajectory, else operator setpoint
 }
+
+#if GEN_TIMER_ROAST_DEMO
+/* Profile timer duty. Early = drying, mid = browning/first crack, development =
+   after first crack. A non-zero operator manual duty only lowers the profile
+   value, so the panel can slow a batch without removing the timer schedule. */
+float RoastControl::timerDuty(float elapsedS) const {
+  if (_profileIdx >= GEN_PROFILE_COUNT) return _manualDuty;
+  const GenTimerProfile &t = GEN_TIMER_PROFILES[_profileIdx];
+  const float total = (float)t.dropS;
+  const float frac = (total > 0.0f) ? (elapsedS / total) : 1.0f;
+
+  float pct;
+  if (frac < 0.45f) {
+    pct = (float)t.earlyDutyPct;
+  } else if (frac < 0.75f) {
+    pct = (float)t.midDutyPct;
+  } else {
+    pct = (float)t.developmentDutyPct;
+  }
+  if (_manualDuty > 0.0f && _manualDuty < pct) pct = _manualDuty;
+  return pct;
+}
+#endif  // GEN_TIMER_ROAST_DEMO
 
 float RoastControl::dutyCeiling() const { return _dutyCeiling; }
 
@@ -319,8 +407,16 @@ void RoastControl::onSensorTick(const Sample &sample) {
   const float elapsedS = (float)(_nowMs - _sessionStartMs) / 1000.0f;
   if (_state != ROAST_RUNNING && _state != ROAST_HOLD) return;
 
+#if GEN_TIMER_ROAST_DEMO
+  checkTimerStage(elapsedS);
+  checkTimerEndpoint(elapsedS);
+  /* checkTimerEndpoint() may have moved us to cooling. Do not let the
+     sensor-side runaway counter run against the new state. */
+  if (_state != ROAST_RUNNING && _state != ROAST_HOLD) return;
+#else
   checkStage(sample, elapsedS);
   checkEndpoint(sample, elapsedS);
+#endif
 
   /* RoR runaway: three consecutive sensor ticks above the limit latch the
      fault (host: control/safety.py counter, same count and threshold). */
@@ -335,6 +431,19 @@ void RoastControl::onSensorTick(const Sample &sample) {
 void RoastControl::onControlTick(const Sample &sample, float dtS) {
   float duty = 0.0f;
 
+#if GEN_TIMER_ROAST_DEMO
+  /* Demo timer mode: no colour loop and no PID. The profile timer supplies the
+     duty, and the operator's manual duty can only cap it. Sensors are still
+     sampled/reported, but are not in this control path. */
+  (void)sample;
+  (void)dtS;
+  const float elapsedS = (float)(_nowMs - _sessionStartMs) / 1000.0f;
+  _targetC = NAN;       // dashboard keeps showing the operator setpoint
+  _colorTarget = false;
+  _colorError = NAN;
+  _pid.reset(_filtC);
+  duty = timerDuty(elapsedS);
+#else
   if (_mode == MODE_AUTO) {
     const float elapsedS = (float)(_nowMs - _sessionStartMs) / 1000.0f;
 
@@ -368,6 +477,7 @@ void RoastControl::onControlTick(const Sample &sample, float dtS) {
     _pid.reset(_filtC);
     duty = _manualDuty;
   }
+#endif  // GEN_TIMER_ROAST_DEMO
 
   if (duty < 0.0f) duty = 0.0f;
   if (duty > dutyCeiling()) duty = dutyCeiling();
@@ -437,6 +547,7 @@ uint8_t RoastControl::start(uint8_t profileIdx, int16_t setpoint10,
     _setpointC = sp;
   }
 
+#if !GEN_TIMER_ROAST_DEMO
   if (_mode == MODE_AUTO) {
     if (!p.autoEligible) {
       text = "AUTO_NEEDS_A_VALIDATED_PROFILE_WITH_TRAJECTORY";
@@ -447,6 +558,7 @@ uint8_t RoastControl::start(uint8_t profileIdx, int16_t setpoint10,
       return ACK_ARG;
     }
   }
+#endif  // !GEN_TIMER_ROAST_DEMO
 
   if (_quality != TEMP_OK && _quality != TEMP_DEGRADED) {
     text = "NO_VALID_TEMPERATURE_READING";
@@ -465,8 +577,13 @@ uint8_t RoastControl::start(uint8_t profileIdx, int16_t setpoint10,
   _coolingStartMs = 0;
   _coolingTempOk = false;
   _stage = STAGE_CHARGE;
+#if GEN_TIMER_ROAST_DEMO
+  _stageMethod = METHOD_TIMER;
+  _stageConfirmed = true;
+#else
   _stageMethod = METHOD_SESSION;
   _stageConfirmed = false;
+#endif
   _minTempC = NAN;
   _minTempAtMs = 0;
   _ringCount = 0;
@@ -644,6 +761,12 @@ void RoastControl::notifyAcoustic(const char *kind, float confidence) {
 
   /* Engine logs the machine event first, then the stage change it caused. */
   pushEvent(EV_CRACK, target, 0, (uint16_t)(confidence * 100.0f + 0.5f), kind);
+
+#if GEN_TIMER_ROAST_DEMO
+  /* Timer demo: the acoustic sensor is display/log-only. Keep the crack event
+     in the operator log, but never let it move the stage ahead of the timer. */
+  return;
+#endif
 
   if (stageIdx(target) <= stageIdx(_stage)) return;
   advanceStage(target, METHOD_ACOUSTIC, true, confidence, true, _nowMs,

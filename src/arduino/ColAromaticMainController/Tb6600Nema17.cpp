@@ -4,8 +4,8 @@
 #include "PINS.h"
 
 /* AccelStepper targets are 32-bit "long". A target this far away keeps the
-   drum turning for many hours; stop() replaces it with the current position
-   and lets the acceleration ramp bring the motor down. */
+   dispenser turning for many hours; stop() replaces it with the current
+   position and lets the acceleration ramp bring the motor down. */
 static const long kFarForward = 1000000000L;
 static const long kFarReverse = -1000000000L;
 
@@ -18,9 +18,9 @@ Tb6600Nema17::Tb6600Nema17()
       _commandedSpeed(0.0f) {}
 
 void Tb6600Nema17::begin() {
-#if DRUM_USE_MOTOR
-  _stepper.setMaxSpeed(DRUM_SPEED_SPS);
-  _stepper.setAcceleration(DRUM_ACCEL_SPS2);
+#if DISPENSER_USE_MOTOR
+  _stepper.setMaxSpeed(DISPENSER_SPEED_SPS);
+  _stepper.setAcceleration(DISPENSER_ACCEL_SPS2);
   _stepper.setMinPulseWidth(CONF_TB6600_MIN_PULSE_US);
 
   /* directionInvert, stepInvert, enableInvert */
@@ -99,7 +99,7 @@ void Tb6600Nema17::startContinuous(bool forward) {
 
   _continuous = true;
   _continuousForward = forward;
-  _commandedSpeed = forward ? DRUM_SPEED_SPS : -DRUM_SPEED_SPS;
+  _commandedSpeed = forward ? DISPENSER_SPEED_SPS : -DISPENSER_SPEED_SPS;
   enable();
   _stepper.moveTo(forward ? kFarForward : kFarReverse);
 }

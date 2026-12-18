@@ -20,7 +20,7 @@ gap that leaves.
 | A3 | Temperature processing: EMA filter, least-squares RoR, quality states | `RoastControl.cpp`, `ThermocoupleSensor.*` | done (never executed) |
 | A4 | Two-loop control: colour→setpoint (fuzzy) + PID→duty | `ColorSetpoint.*`, `Pid.*` | done; colour surface verified numerically, PID not simulated |
 | A5 | Duty shaping: ceiling, minimum duty, minimum on/off quantisation | `RoastControl::shapeDuty`, `HeaterSafety` | done |
-| A6 | Interlocks, latches, watchdogs, E-stop, separate fan SSR | `HeaterSafety.*` | done (never executed) |
+| A6 | Interlocks, latches, watchdogs, E-stop, separate D8 active-low roasting-drum relay, post-roast TB6600/NEMA17 bean dispenser | `HeaterSafety.*`, `Tb6600Nema17.*` | done (never executed) |
 | A7 | Profile table (12 bean/roast combinations) | `GenProfiles.h` | done (all PROVISIONAL, none auto-eligible) |
 | A8 | Bench serial service protocol | `HostLink.*`, docs/05 | done |
 | A9 | ESP-NOW link: frames, CRC, sequence de-duplication, pairing | `HmiLink.*`, `LinkFrames.h` | done |
@@ -52,7 +52,7 @@ gap that leaves.
 | C2 | Missing-component list | docs/03 §6 | done as a list; procurement open |
 | C3 | Measured heater voltage/current/inrush and protection sizing | docs/04 §3 | open |
 | C4 | Independent thermal cutoff installed and tested with the controller off | test record | **open** |
-| C5 | SSR type confirmed and switching verified with a lamp load (heater and fan SSRs) | test record | **open** |
+| C5 | Relay/SSR type confirmed and switching verified with a lamp load (heater SSR and D8 drum relay) | test record | **open** |
 | C6 | Enclosure, grounding, strain relief, fuse/breaker | photos + measurements | open |
 | C7 | Sensor mounting: probe position, colour optics, e-nose sampling | photos + drawings | open |
 | C8 | Wiring diagram as built | schematic | open |
@@ -114,7 +114,12 @@ gap that leaves.
       is refused while the batch is hot.
 - [ ] Duty never exceeds `GEN_DUTY_CEILING_PCT` on a scope or a lamp load, and
       the minimum on/off quantisation is visible.
-- [ ] The fan SSR is confirmed on/off only, and it is on during cooling.
+- [ ] The D8 active-low roasting-drum relay is confirmed on/off only, defaults
+      off at boot, is on during a live roast/cooling, and the 37 rpm DC motor
+      actually mixes the beans.
+- [ ] The TB6600/NEMA17 bean dispenser is confirmed never to run during a live
+      roast/cooling, is offered after `DONE`, and stops on STOP, fault latch,
+      E-stop or quiet command links.
 - [ ] A full roast is run with no beans, heater load disconnected, and the
       stage/endpoint sequence is observed from the panel.
 - [ ] `docs/13_known_limitations.md` is read out to the operator, and no claim in
@@ -144,6 +149,6 @@ gap that leaves.
 | G7 | PID gains and fuzzy boundaries are untuned | medium | no performance claim is possible; overshoot unknown | researcher |
 | G8 | Colour-change stage detection disabled | low | operator confirms the stage by eye | researcher |
 | G9 | Acoustic crack detection uncontrolled | low | disabled by default; needs an audio survey | researcher |
-| G10 | Fan operation is not sensed | medium | cooling cannot be proven, only commanded | builder |
+| G10 | Roasting-drum and dispenser operation are not sensed | medium | mixing/dispensing cannot be proven, only commanded | builder |
 | G11 | No automated tests remain in the repository | medium | every future change is unverified until a suite is restored | both |
 | G12 | ~~Docs 02, 06 and 11 still describe the removed host~~ | closed | docs 02, 03, 04, 05, 06, 07, 10, 11, 12, 13 and 15 were rewritten or re-pointed at the firmware, and docs 08, 09 and 16 were written, in the same revision | researcher |

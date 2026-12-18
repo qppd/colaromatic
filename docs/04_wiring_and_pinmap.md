@@ -27,7 +27,7 @@ and must be updated in the same change.
 | 25 | TCS3200 LED | out | reserved; illumination control is external |
 | 26 | Heater SSR 1 | out | through an opto-isolated input / driver, never directly |
 | 13 | Heater SSR 2 | out | optional second heater channel, same command |
-| 23 | Fan SSR | out | on/off only, through an opto-isolated input / driver; **no PWM**. Free because the MAX6675 has no MOSI; not a strapping pin or an ADC2 pin |
+| 23 | Roasting-drum relay (legacy fan SSR pin on old ESP32 map) | out | on/off only, through an opto-isolated input / driver; **no PWM**. Free because the MAX6675 has no MOSI; not a strapping pin or an ADC2 pin |
 | 4 | — | — | **free; strapping pin** — do not use for an output that could hold it during boot |
 | 16 | E-stop input | in | active low, **internal pull-up enabled**; dry contact to GND. GPIO 35 was rejected: input-only pins have no internal pull-up, so `INPUT_PULLUP` there would silently do nothing and leave the input floating |
 | 36 | Audio envelope | in | ADC1 channel 0 only (ADC2 is unusable with Wi-Fi on) |
@@ -51,7 +51,7 @@ and must be updated in the same change.
 ```
            +5 V ──┬───────────────┬───────────────┬────────────────┐
                   │               │               │                │
-              ESP32 dev       fan supply      HMI supply     SSR drive
+              Mega 2560      drum/motor supply  HMI supply  SSR/relay drive
                   │               │               │            (opto)
     ┌─────────────┼───────────────┴───────────────┘                │
     │             │                                                │
@@ -65,7 +65,8 @@ and must be updated in the same change.
         L ──[ fuse / breaker ]──[ hardware thermal cutoff ]──┬── SSR H1 ── heater 1 ──┐
                                                              ├── SSR H1/H2 ─ heater 2 ─┤
                                                              ├── SSR H2 ── heater 3 ─┤
-                                                             └── SSR F ─── fan ──────┤
+                                                             ├── D8 relay ─ drum DC motor ─┤
+                                                             └── TB6600 ─ NEMA17 dispenser ─┤
                                                                                    N ─┘
         earth bonding of the drum, enclosure, element bodies, and any exposed metal
 ```
@@ -74,11 +75,12 @@ Everything above the dashed line is low voltage. Everything below it is the
 hazardous side and depends entirely on the real element ratings measured in
 §3 of document 03.
 
-The heater and the fan have separate SSRs. The heater channels are driven by
-time-proportioning; the fan SSR is switched on/off only (no PWM) and must be
-rated for the fan motor's inrush current. The H1/H2 split above is one possible
-arrangement: the firmware supports one heater SSR or two driven together.
-Confirm the actual element and SSR count before wiring.
+The heater and the roasting-drum relay have separate outputs. The heater
+channels are driven by time-proportioning; the D8 active-low relay is switched
+on/off only (no PWM) and must be rated for the 37 rpm DC drum motor's inrush
+current. The H1/H2 split above is one possible arrangement: the firmware
+supports one heater SSR or two driven together. Confirm the actual element and
+SSR count before wiring.
 
 ## 3. Power and protection checklist (all items are PENDING-HW)
 
@@ -86,17 +88,17 @@ Confirm the actual element and SSR count before wiring.
 |---|---|---|
 | 1 | Fuse or breaker rated for the measured total heater current, on the line side | rating, type, photo |
 | 2 | Hardware thermal cutoff (thermal fuse or thermostat) in series with the heater, independent of the ESP32 | part number, trip temperature, bench test with the controller powered **off** |
-| 3 | SSR load rating derated for enclosure ambient and inrush (heater **and** fan SSR) | datasheet figures + measured current |
+| 3 | SSR/relay load rating derated for enclosure ambient and inrush (heater **and** drum relay) | datasheet figures + measured current |
 | 4 | SSR heatsink with the correct mounting torque and interface material | photo + thermal measurement after 10 min at full duty |
 | 5 | Opto-isolation or driver stage between ESP32 and each SSR input | schematic + scope capture of the gate signal |
 | 6 | Correct conductor cross-section and high-temperature insulation inside the hot zone | gauge, insulation rating |
 | 7 | Earth continuity from the mains plug to every exposed metal part | measured resistance |
 | 8 | Enclosure, grommets and strain relief on every cable entry | photo |
-| 9 | Fan supplied independently of the ESP32 rails and isolated from the heater circuit | schematic |
+| 9 | Roasting-drum DC motor and bean dispenser supplied independently of the ESP32 rails and isolated from the heater circuit | schematic |
 | 10 | Startup and shutdown sequences: heater off at start, heater off on stop/estop/fault, cooling continues | log excerpt from a real test |
 | 11 | Mains isolation switch that is reachable while the roaster is running | photo |
 | 12 | Emergency stop cuts heater power by a **hardware** path, not only via software | bench test with the controller disconnected |
-| 13 | Pull-down on each SSR input so the heater and fan stay off while the ESP32 boots or resets | schematic + boot test with a lamp load |
+| 13 | Pull-down/pull-up on each SSR/relay input so the heater and D8 drum relay stay off while the ESP32/Mega boots or resets | schematic + boot test with a lamp load |
 
 ## 4. What the software does and does not do about all this
 
@@ -105,7 +107,7 @@ Confirm the actual element and SSR count before wiring.
 | Never energises the heater before a session starts | `RoastControl` idle state; `HeaterSafety::begin()` drives both SSR pins low at boot | a welded SSR contact |
 | Caps duty at the commissioning ceiling until the circuit is verified | `GenConfig.h` `GEN_DUTY_CEILING_PCT`, applied by `RoastControl::shapeDuty` | an SSR that ignores its input |
 | Removes heater authority on fault, staleness, link loss, E-stop | `HeaterSafety::service()`, on every loop pass | break the mains circuit by itself |
-| Keeps cooling and ventilation running after a stop | `RoastControl::beginCooling`, fan driven from `ColAromatic.ino` stage 7 | prove that the fan is actually running (no feedback input today) |
+| Keeps the roasting-drum DC motor mixing during cooling after a stop | `RoastControl::beginCooling`, D8 drum relay driven from `ColAromaticMainController.ino` stage 7 | prove that the drum is actually turning (no feedback input today) |
 | Records heater command changes ≥ 5 % as events | `RoastControl::pushEvent` → panel diagnostics screen | persist them: there is no recorder (docs/01 §J) |
 | Firmware re-evaluates every interlock on every loop pass (probe fault, E-stop, over-temperature, link silence) | `src/esp/ColAromatic/HeaterSafety.cpp::service()` | a firmware crash that leaves the output latched — hence the hardware cutoff |
 | Firmware turns the heater off after 5 s without panel frames, or 3 s without recognized serial commands; the panel sends state every 500 ms so a live panel never trips its watchdog | `LinkFrames.h` `LINK_TIMEOUT_MS`, `CONF.h` `HOST_TIMEOUT_MS` | a USB adapter that keeps receiving while stopping delivering |
@@ -118,21 +120,40 @@ Confirm the actual element and SSR count before wiring.
 3. Verify the E-stop input and **both** link watchdogs: pull the USB cable (3 s)
    and power off the panel (5 s) while the heater outputs are connected to LEDs
    instead of SSRs; the LEDs must go dark and the faults must appear.
-4. Connect the heater and fan SSRs with the loads **disconnected**; verify
-   switching with a lamp load and confirm the commanded heater duty on a scope.
-   Confirm the fan SSR is on for any non-zero fan command and off at zero.
-5. Connect one heating element and confirm the measured current matches the
+4. Connect the heater SSRs and the D8 drum relay with the loads **disconnected**;
+   verify switching with a lamp load and confirm the commanded heater duty on a
+   scope. Confirm the D8 relay is on for any live roast and off at idle.
+5. Connect the TB6600/NEMA17 bean dispenser with the motor unloaded and verify
+   **DISPENSE** only runs when no roast is live; STOP and any latch must stop it.
+6. Connect one heating element and confirm the measured current matches the
    nameplate calculation, with the thermal cutoff temporarily set low to prove
    it trips.
-6. Only then run a dry roast (no beans) at the commissioning ceiling and record
+7. Only then run a dry roast (no beans) at the commissioning ceiling and record
    the chamber temperature response.
-7. Record every step in `docs/09_test_plan.md` §C with photos and instrument
+8. Record every step in `docs/09_test_plan.md` §C with photos and instrument
    readings.
 
 ## 6. HMI UART link (Mega 2560 ↔ Waveshare ESP32-S3-Touch-LCD-7)
 
 The controller is the **Mega 2560**; the table in §1 above describes the old
 ESP32 controller and is kept only as historical context.
+
+### Mega 2560 controller pin map
+
+Authoritative source: `src/arduino/ColAromaticMainController/PINS.h`.
+
+| Mega pin | Signal | Notes |
+|---|---|---|
+| 2 | Status LED | heartbeat / E-stop indicator (moved off 13) |
+| 3 / 4 / 5 | TB6600 ENA / DIR / STEP | bean dispenser after roasting, single direction (forward only); never driven during a live roast |
+| 6 / 7 | Heater SSR 1 / SSR 2 | active HIGH |
+| 8 | Roasting-drum DC motor relay | active LOW, on/off only; drives the 37 rpm high-torque roasting-drum DC motor. Automatic ON during `RUNNING`/`HOLD`/`COOLING`; idle-only manual toggle via HMI or `SET,DRUM` |
+| 9 | E-stop input | active low, internal pull-up |
+| 10 / 11 / 12 / 13 | BME688 CS / MOSI / MISO / SCK | software SPI, same wiring as the working sample and reference |
+| 18 / 19 | HMI UART TX1 / RX1 | Serial1 to panel UART2 |
+| 22–27 | TCS3200 S0 / S1 / S2 / S3 / LED / OUT | colour sensor |
+| 50 / 52 / 53 | MAX6675 SO / SCK / CS | hardware SPI |
+| A0 | Audio envelope | analogue input |
 
 | Mega 2560 | Direction | Panel (7″ 800×480) |
 |---|---|---|

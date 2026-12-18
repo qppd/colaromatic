@@ -5,6 +5,7 @@
 #include "alert_popup.h"
 #include "analytics_screen.h"
 #include "boot_screen.h"
+#include "calibration_screen.h"
 #include "control_screen.h"
 #include "dashboard_screen.h"
 #include "diagnostics_screen.h"
@@ -33,6 +34,7 @@ static lv_obj_t *createScreen(ScreenId id) {
     case SCREEN_CONTROL: return createControlScreen();
     case SCREEN_ANALYTICS: return createAnalyticsScreen();
     case SCREEN_DIAGNOSTICS: return createDiagnosticsScreen();
+    case SCREEN_CALIBRATION: return createCalibrationScreen();
     default: return NULL;
   }
 }
@@ -44,6 +46,7 @@ static const char *screenName(ScreenId id) {
     case SCREEN_CONTROL: return "CONTROL";
     case SCREEN_ANALYTICS: return "ANALYTICS";
     case SCREEN_DIAGNOSTICS: return "DIAGNOSTICS";
+    case SCREEN_CALIBRATION: return "CALIBRATION";
     default: return "UNKNOWN";
   }
 }
@@ -137,6 +140,7 @@ void updateCurrentScreen() {
     case SCREEN_CONTROL: updateControlScreen(); break;
     case SCREEN_ANALYTICS: updateAnalyticsScreen(); break;
     case SCREEN_DIAGNOSTICS: updateDiagnosticsScreen(); break;
+    case SCREEN_CALIBRATION: updateCalibrationScreen(); break;
     default: break;  // the boot screen is static
   }
   lvgl_port_unlock();
@@ -144,5 +148,9 @@ void updateCurrentScreen() {
 
 void backBtnCallback(lv_event_t *e) {
   (void)e;
-  loadScreen(SCREEN_DASHBOARD);
+  if (currentScreen == SCREEN_CALIBRATION) {
+    loadScreen(SCREEN_DIAGNOSTICS);
+  } else {
+    loadScreen(SCREEN_DASHBOARD);
+  }
 }

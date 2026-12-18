@@ -43,7 +43,7 @@ live in `CONF.h`.
 | `GEN_TP_REBOUND_C` / `GEN_TP_MIN_ELAPSED_S` | 3 °C / 30 s | detection heuristic, not roast data | probe placement |
 | `GEN_COLOR_CHANGE_DELTA_L` | −1 (**disabled**) | no calibrated colour trend exists | calibration + trials |
 | `GEN_ACOUSTIC_MIN_CONF` | 0.6 | crack detection is unvalidated | audio survey |
-| roast / cooling fan command | `GEN_ROAST_FAN_PCT` 70 / `GEN_COOLING_FAN_PCT` 100 | fan speed intent | the fan SSR is on/off, so the 70 % setting actually runs the fan at full speed |
+| live roasting-drum relay | `GEN_ROAST_DRUM_ON` 1 | D8 relay on through `RUNNING`/`HOLD`/`COOLING` | the relay is on/off only (no PWM): the 37 rpm DC drum motor runs at full supply speed whenever a roast is live |
 | `GEN_SENSOR_PERIOD_MS` / `GEN_CONTROL_PERIOD_MS` / `REPORT_PERIOD_MS` | 1 s / 2 s / 1 s | responsiveness vs load | measured loop timing |
 | `LINK_STATE_PERIOD_MS` / `LINK_TIMEOUT_MS` / `HOST_TIMEOUT_MS` | 500 ms / 5 s / 3 s | telemetry cadence and both watchdogs | measured radio and serial behaviour |
 | `COLOR_TARGET_RATIO` | 0.45 placeholder | **not a measurement** | docs/07 §3 |
@@ -98,7 +98,14 @@ live in `CONF.h`.
 * Automatic mode is blocked for every shipped profile: all 12 have
   `autoEligible = 0`, so `RoastControl::start` refuses it with a reason. That is
   deliberate, and it means the shipped configuration **cannot** run automatic
-  control out of the box.
+  control out of the box. This gate is compiled out entirely in timer demo mode
+  (`GEN_TIMER_ROAST_DEMO = 1`), where automatic is not an option anyway because
+  the timer schedule owns the heater.
+* **The shipped control law is an open-loop timer schedule**
+  (`GenTimerProfiles.h`). It tracks no measurement, so it cannot correct for a
+  cold room, a wet batch, a low mains voltage or a worn drum. The stage times and
+  heater percentages in it are engineering placeholders — they were not derived
+  from roast trials in this repository and must be tuned per machine.
 * The colour surface is continuous and monotone (reproduced numerically from its
   tables), but it has never executed on a board; the PID has only been reasoned
   through, never simulated.
@@ -143,11 +150,15 @@ live in `CONF.h`.
   raised without the electrical review documented in docs/04 §3.
 * Electrical switching assumes a zero-cross SSR. A random-fire or phase-angle
   SSR must not be driven by this output stage.
-* Fan operation is commanded but not sensed: the software cannot prove that the
-  fan is running during cooling.
-* The fan has its own SSR and is switched on/off only. Any non-zero fan command
-  runs it at full speed; there is no PWM or phase control, so the 70 % roast
-  fan setting is not a reduced speed.
+* Roasting-drum operation is commanded but not sensed: the software cannot
+  prove that the D8 relay or 37 rpm DC motor is actually mixing during roasting
+  or cooling.
+* The D8 roasting-drum relay is switched on/off only (no PWM), so the DC motor
+  runs at full supply speed whenever a roast is live; there is no speed control.
+* The TB6600/NEMA17 bean dispenser is also commanded but not sensed. It is
+  open-loop single-direction motion, offered only after cooling completes (or
+  as an idle Diagnostics bench test), and stops on any latch, E-stop, live roast
+  or quiet command links.
 * Heater feedback is optional and unverified; a stuck SSR is therefore not
   detected unless that line is wired and `feedback_expected` is enabled.
 * The controller-side interlocks (probe fault, E-stop, over-temperature, both

@@ -26,6 +26,7 @@
  *     S,<32 integers>                     telemetry, every LINK_STATE_PERIOD_MS
  *     A,<seq>,<faults>,<result>,<opcode>,<text>
  *     V,<sessionMs>,<value>,<type>,<a>,<b>,<text>
+ *     K,<26 integers>                     roast-calibration capture snapshot
  *
  *   panel -> controller
  *     B,<uptimeMs>,<hmiVersion>           proof-of-life beacon
@@ -34,10 +35,10 @@
  * The S record field order is the order of the LinkState members below:
  *   uptimeMs, sessionMs, tempC10, rorCpm10, setpointC10, tempQuality,
  *   roastState, mode, stage, stageMethod, stageConfirmed, dutyCmd, dutyApp,
- *   fanPct, relayOn, profileIdx, endpointPending, faultsActive,
- *   faultsLatched, clearHz, gasOhmMilli, colorStatus, roastScore, motorOn,
- *   motorDir, redHz, greenHz, blueHz, humidityPct10, pressureHpa10,
- *   enoseTempC10, motorSpeedSps
+ *   drumPct, relayOn, profileIdx, endpointPending, faultsActive,
+ *   faultsLatched, clearHz, gasOhmMilli, colorStatus, roastScore, dispenserOn,
+ *   dispenserDir, redHz, greenHz, blueHz, humidityPct10, pressureHpa10,
+ *   enoseTempC10, dispenserSpeedSps
  * Change that order only if both serial_link.cpp (panel) and HmiLink.cpp
  * (controller) are changed in the same commit.
  *
@@ -78,7 +79,7 @@ struct __attribute__((packed)) LinkState {
   uint8_t stageConfirmed;  // 1 = operator confirmed, 0 = estimated
   uint8_t dutyCmd;         // requested duty %
   uint8_t dutyApp;         // applied (shaped) duty %
-  uint8_t fanPct;          // fan output: 0 = off, 100 = on (relay, no PWM)
+  uint8_t drumPct;        // D8 roasting drum DC-motor relay: 0 = off, 100 = on
   uint8_t relayOn;         // 1 = heater output currently energised
   uint8_t profileIdx;      // selected profile (0xFF = none)
   uint8_t endpointPending; // 1 = controller waits for operator confirmation
@@ -88,15 +89,15 @@ struct __attribute__((packed)) LinkState {
   int32_t gasOhmMilli;     // BME688 gas resistance mOhm, INT32_MIN = n/a
   uint8_t colorStatus;     // LinkColorStatus (calibration state, informational)
   uint8_t roastScore;      // 0 = charred .. 100 = raw green bean, 0xFF = n/a
-  uint8_t motorOn;         // drum motor energised (1) / stopped (0)
-  uint8_t motorDir;        // 1 = roast direction, 0 = reverse (when motorOn)
+  uint8_t dispenserOn;     // TB6600/NEMA17 bean dispenser energised (1) / stopped (0)
+  uint8_t dispenserDir;    // 1 = dispense direction (single-direction)
   uint32_t redHz;          // TCS3200 red channel (raw, uncalibrated)
   uint32_t greenHz;        // TCS3200 green channel
   uint32_t blueHz;         // TCS3200 blue channel
   int16_t humidityPct10;   // BME688 RH * 10, INT16_MIN = n/a
   uint16_t pressureHpa10;  // BME688 pressure hPa * 10, 0 = n/a
   int16_t enoseTempC10;    // BME688 sensor temperature * 10, INT16_MIN = n/a
-  int16_t motorSpeedSps;   // current commanded drum speed, steps/s (signed)
+  int16_t dispenserSpeedSps; // commanded dispenser speed, steps/s (signed)
   uint16_t reserved1;
 };
 
@@ -109,7 +110,7 @@ struct __attribute__((packed)) LinkCmd {
 
 enum LinkOpcode : uint8_t {
   OP_START = 1,           // a=profile idx (0xFF none), b=setpoint*10 (0x8000 unused)
-  OP_HOLD = 2,            // heater to 0 %, monitoring and fan continue
+  OP_HOLD = 2,            // heater to 0 %, monitoring and drum relay continue
   OP_RESUME = 3,          // leave hold
   OP_COOL = 4,            // stop the roast and start cooling
   OP_ESTOP = 5,           // software emergency stop (latched)
@@ -120,11 +121,57 @@ enum LinkOpcode : uint8_t {
   OP_CONFIRM_STAGE = 10,  // a = LinkStage to confirm forward
   OP_CONFIRM_ENDPOINT = 11, // operator accepts a pending endpoint -> cooling
   OP_SET_SETPOINT = 12,   // b = manual/auto setpoint degC * 10
-  OP_SET_FAN = 13,        // a = fan % (0 = off, non-zero = on; relay, no PWM)
+  OP_SET_FAN = 13,        // legacy alias: a = D8 roasting drum relay % (non-zero = on)
   OP_PAIR = 14,           // restart the UART link (a = magic 0x5A)
-  OP_SET_MOTOR = 15,      // a: 0 = stop, 1 = forward, 2 = reverse
+  OP_SET_DISPENSER = 15,  // a: 0 = stop, 1 = run (2 = reverse, unsupported)
                           // b: speed steps/s (0 = use the firmware default)
+  OP_CAL_COLOR_DARK = 16,   // idle only: capture TCS3200 dark reference
+  OP_CAL_COLOR_WHITE = 17,  // idle only: capture TCS3200 bright reference
+  OP_CAL_BME_CHECK = 18,    // report BME688 readiness / validity
+  OP_CAL_CAPTURE = 19,      // a = LinkStage to capture while roasting
+  OP_SET_HEATER_RELAY = 20, // idle only: a = 0/1 manual heater SSR output
+  OP_SET_DRUM_RELAY = 21,   // idle only: a = 0/1 manual D8 roasting drum relay
 };
+
+/* Roast-calibration capture, sent as the K ASCII record after OP_CAL_CAPTURE.
+   Field order on the wire:
+   calSeq, profileIdx, stage, sessionMs, tempC10, rorCpm10, setpointC10,
+   dutyPct, drumPct, redHz, greenHz, blueHz, clearHz, ratio1000, roastScore,
+   colorStatus, gasOhmMilli, enoseTempC10, humidityPct10, pressureHpa10,
+   enoseFlag, enoseWarmup, tempQuality, sampleCount, validFlags, reserved */
+struct LinkCalCapture {
+  uint32_t calSeq;
+  uint32_t sessionMs;
+  uint8_t profileIdx;
+  uint8_t stage;
+  int16_t tempC10;
+  int16_t rorCpm10;
+  int16_t setpointC10;
+  uint8_t dutyPct;
+  uint8_t drumPct;
+  uint32_t redHz;
+  uint32_t greenHz;
+  uint32_t blueHz;
+  uint32_t clearHz;
+  uint16_t ratio1000;      // red / (red+green+blue) * 1000
+  uint8_t roastScore;
+  uint8_t colorStatus;
+  int32_t gasOhmMilli;
+  int16_t enoseTempC10;
+  int16_t humidityPct10;
+  uint16_t pressureHpa10;
+  uint8_t enoseFlag;
+  uint8_t enoseWarmup;
+  uint8_t tempQuality;
+  uint8_t sampleCount;
+  uint8_t validFlags;      // bit0 temp, bit1 colour, bit2 BME, bit3 warmup
+  uint8_t reserved;
+};
+
+#define CAL_VALID_TEMP   (1u << 0)
+#define CAL_VALID_COLOR  (1u << 1)
+#define CAL_VALID_BME    (1u << 2)
+#define CAL_VALID_WARMUP (1u << 3)
 
 /* ---- Ack: controller -> HMI ------------------------------------------- */
 struct __attribute__((packed)) LinkAck {
@@ -166,7 +213,9 @@ enum LinkEventType : uint8_t {
   EV_ROAST_HEARTBEAT = 8,      // periodic row for the panel's volatile log
   EV_COOLING_UNVERIFIED = 9,   // cooling ended without a verified reading
   EV_HEATER_COMMAND = 10,      // applied duty changed by >= 5 %
-  EV_MOTOR = 11,               // drum motor started/stopped/reversed
+  EV_DISPENSER = 11,           // bean dispenser motor started/stopped
+  EV_CAL_CAPTURE = 12,         // roast-calibration stage captured
+  EV_DRUM_RELAY = 13,          // manual roasting drum relay toggled
 };
 
 /* ---- Shared enums ------------------------------------------------------ */
@@ -188,6 +237,7 @@ enum LinkStageMethod : uint8_t {
   METHOD_PROFILE_ENDPOINT = 3,
   METHOD_ACOUSTIC = 4,
   METHOD_SESSION = 5,
+  METHOD_TIMER = 6,  // profile/species timer schedule (demo roast mode)
 };
 
 enum LinkRoastState : uint8_t {
@@ -223,11 +273,11 @@ enum LinkMotorState : uint8_t {
   MOTOR_REVERSE = 2,
 };
 
-/* Motor command argument (LinkCmd.a for OP_SET_MOTOR). */
+/* Dispenser command argument (LinkCmd.a for OP_SET_DISPENSER). */
 enum LinkMotorCmd : uint8_t {
   MOTOR_CMD_STOP = 0,
   MOTOR_CMD_FORWARD = 1,
-  MOTOR_CMD_REVERSE = 2,
+  MOTOR_CMD_REVERSE = 2,  // legacy: dispenser is single-direction, rejected
 };
 
 /* Fault mask shared with the panel (docs/01 section K). */
@@ -241,7 +291,7 @@ enum LinkFaultBit : uint16_t {
   F_HMI_LINK_LOST = 1u << 6,
   F_ENOSE_HOT     = 1u << 7,  // warning only
   F_HOST_TIMEOUT  = 1u << 8,  // serial service link watchdog
-  F_MOTOR         = 1u << 9,  // drum motor driver fault / not configured
+  F_MOTOR         = 1u << 9,  // dispenser motor driver fault / not configured
 };
 
 /* Profile index sentinel: no profile selected. */

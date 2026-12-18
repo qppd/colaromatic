@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "calibration_store.h"
 #include "hmi_data.h"
 
 namespace {
@@ -31,6 +32,8 @@ uint32_t s_rxBytes = 0;
 uint32_t s_stateLines = 0;
 uint32_t s_badLines = 0;
 uint32_t s_lastStatsMs = 0;
+uint32_t s_lastCalSeq = 0;
+uint32_t s_lastControllerUptime = 0;
 
 /* Split "TAG,n,n,...,text" into signed integers and an optional text tail.
    The tag is skipped; text starts after the last parsed number. */
@@ -83,7 +86,7 @@ bool handleLine(const String &line, uint32_t now) {
     st.stageConfirmed = (uint8_t)v[10];
     st.dutyCmd = (uint8_t)v[11];
     st.dutyApp = (uint8_t)v[12];
-    st.fanPct = (uint8_t)v[13];
+    st.drumPct = (uint8_t)v[13];
     st.relayOn = (uint8_t)v[14];
     st.profileIdx = (uint8_t)v[15];
     st.endpointPending = (uint8_t)v[16];
@@ -93,15 +96,20 @@ bool handleLine(const String &line, uint32_t now) {
     st.gasOhmMilli = (int32_t)v[20];
     st.colorStatus = (uint8_t)v[21];
     st.roastScore = (uint8_t)v[22];
-    st.motorOn = (uint8_t)v[23];
-    st.motorDir = (uint8_t)v[24];
+    st.dispenserOn = (uint8_t)v[23];
+    st.dispenserDir = (uint8_t)v[24];
     st.redHz = (uint32_t)v[25];
     st.greenHz = (uint32_t)v[26];
     st.blueHz = (uint32_t)v[27];
     st.humidityPct10 = (int16_t)v[28];
     st.pressureHpa10 = (uint16_t)v[29];
     st.enoseTempC10 = (int16_t)v[30];
-    st.motorSpeedSps = (int16_t)v[31];
+    st.dispenserSpeedSps = (int16_t)v[31];
+    if (st.uptimeMs < s_lastControllerUptime) {
+      /* Controller restarted: its calibration sequence restarted too. */
+      s_lastCalSeq = 0;
+    }
+    s_lastControllerUptime = st.uptimeMs;
     hmiOnState(st, now);
     return true;
   }
@@ -120,6 +128,50 @@ bool handleLine(const String &line, uint32_t now) {
     ack.opcode = (uint8_t)v[3];
     strncpy(ack.text, text.c_str(), sizeof(ack.text) - 1);
     hmiOnAck(ack, now);
+    return true;
+  }
+
+  if (tag == 'K') {
+    long v[32];
+    uint8_t n = 0;
+    String text;
+    if (!parseLine(line, v, 32, n, text) || n < 26) return false;
+
+    LinkCalCapture cap;
+    memset(&cap, 0, sizeof(cap));
+    cap.calSeq = (uint32_t)v[0];
+    cap.profileIdx = (uint8_t)v[1];
+    cap.stage = (uint8_t)v[2];
+    cap.sessionMs = (uint32_t)v[3];
+    cap.tempC10 = (int16_t)v[4];
+    cap.rorCpm10 = (int16_t)v[5];
+    cap.setpointC10 = (int16_t)v[6];
+    cap.dutyPct = (uint8_t)v[7];
+    cap.drumPct = (uint8_t)v[8];
+    cap.redHz = (uint32_t)v[9];
+    cap.greenHz = (uint32_t)v[10];
+    cap.blueHz = (uint32_t)v[11];
+    cap.clearHz = (uint32_t)v[12];
+    cap.ratio1000 = (uint16_t)v[13];
+    cap.roastScore = (uint8_t)v[14];
+    cap.colorStatus = (uint8_t)v[15];
+    cap.gasOhmMilli = (int32_t)v[16];
+    cap.enoseTempC10 = (int16_t)v[17];
+    cap.humidityPct10 = (int16_t)v[18];
+    cap.pressureHpa10 = (uint16_t)v[19];
+    cap.enoseFlag = (uint8_t)v[20];
+    cap.enoseWarmup = (uint8_t)v[21];
+    cap.tempQuality = (uint8_t)v[22];
+    cap.sampleCount = (uint8_t)v[23];
+    cap.validFlags = (uint8_t)v[24];
+    cap.reserved = (uint8_t)v[25];
+
+    if (cap.calSeq == s_lastCalSeq) return true;  // duplicate retransmit
+    s_lastCalSeq = cap.calSeq;
+    /* Persist first, then publish to the UI, so the LVGL task cannot reload
+       the profile blob in the gap before this capture is in NVS. */
+    calStoreAdd(cap);
+    hmiOnCalCapture(cap, now);
     return true;
   }
 
@@ -194,6 +246,8 @@ void linkInit() {
   s_stateLines = 0;
   s_badLines = 0;
   s_lastStatsMs = 0;
+  s_lastCalSeq = 0;
+  s_lastControllerUptime = 0;
   hmiSetConnected(false);
 
   char port[40];
@@ -296,6 +350,18 @@ bool hmiCmdConfirmStage(uint8_t stage) {
   return linkSendCmd(OP_CONFIRM_STAGE, stage, 0);
 }
 bool hmiCmdConfirmEndpoint() { return linkSendCmd(OP_CONFIRM_ENDPOINT, 0, 0); }
-bool hmiCmdSetMotor(uint8_t cmd, int16_t sps) {
-  return linkSendCmd(OP_SET_MOTOR, cmd, sps);
+bool hmiCmdSetDispenser(uint8_t cmd, int16_t sps) {
+  return linkSendCmd(OP_SET_DISPENSER, cmd, sps);
+}
+bool hmiCmdSetHeaterRelay(bool on) {
+  return linkSendCmd(OP_SET_HEATER_RELAY, on ? 1 : 0, 0);
+}
+bool hmiCmdSetDrumRelay(bool on) {
+  return linkSendCmd(OP_SET_DRUM_RELAY, on ? 1 : 0, 0);
+}
+bool hmiCmdCalColorDark() { return linkSendCmd(OP_CAL_COLOR_DARK, 0, 0); }
+bool hmiCmdCalColorWhite() { return linkSendCmd(OP_CAL_COLOR_WHITE, 0, 0); }
+bool hmiCmdCalBmeCheck() { return linkSendCmd(OP_CAL_BME_CHECK, 0, 0); }
+bool hmiCmdCalCapture(uint8_t stage) {
+  return linkSendCmd(OP_CAL_CAPTURE, stage, 0);
 }

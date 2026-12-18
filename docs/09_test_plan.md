@@ -30,7 +30,10 @@ Target: native compilation of the pure-logic modules with a small harness
 | B1 | `Fuzzy.*` | membership geometry and shoulder clamping; min/max inference; centroid determinism; NAN input → `missing_input` and output 0; no rule fired → fallback; input clamped at universe edges | REQ-FUZ-001/002, both loops depend on it |
 | B2 | `ColorSetpoint.*` | surface monotone and continuous over −0.30…+0.30; output inside `[150, 230]`; NAN/inf error → NAN; adjacent memberships sum to 1.0 | REQ-COL-006; regression guard for the 30 °C-step defect |
 | B3 | `Pid.*` | no derivative kick on a setpoint step; integral does not wind past the ceiling; reset clears state; output clamped to `[0, ceiling]` | REQ-CTRL-002 |
-| B4 | `RoastControl` state machine | start refusals (latched fault, bad profile, `autoEligible = 0`, bad setpoint); mode/profile locked while live; hold→resume resets PID; cooling never skipped; endpoint needs confirmation except max duration; RoR runaway latches after exactly 3 strikes | REQ-CTRL-004/005, REQ-STAGE-007, REQ-SAFE-005 |
+| B4 | `RoastControl` state machine | start refusals (latched fault, bad profile, bad setpoint); mode/profile locked while live; hold→resume resets PID; cooling never skipped; endpoint needs confirmation except max duration; RoR runaway latches after exactly 3 strikes | REQ-CTRL-004/005, REQ-STAGE-007, REQ-SAFE-005 |
+| B4a | `GenTimerProfiles` table | row count equals `GEN_PROFILE_COUNT` (the `static_assert` catches this at compile time); within each row the stage instants are non-decreasing; any stage marked `0` is skipped and never entered; `dropS` is strictly greater than every non-zero stage instant; duty percentages are ≤ `GEN_HEATER_MAX_PCT` | the whole shipped roast depends on this table being sane |
+| B4b | `RoastControl::timerDuty` | boundaries are exclusive at the top: `< 0.45·dropS` → early, `< 0.75·dropS` → mid, else development; a manual duty of 0 leaves the profile duty untouched; a manual duty below the profile value lowers it; a manual duty **above** it never raises it | REQ-CTRL-004 in timer demo mode |
+| B4c | `RoastControl::checkTimerStage` / `checkTimerEndpoint` | stages advance strictly forward, never regress; a skipped (`0`) stage is never entered; elapsed past `dropS` enters COOLING exactly once, with event text `profile_timer_complete` | the timer engine has no operator confirmation to catch a bug |
 | B5 | `RoastControl::shapeDuty` | ceiling, minimum on/off quantisation, 0 request → 0 applied | REQ-FUZ-003 |
 | B6 | `HeaterSafety` logic (pins stubbed) | each trip clears the duty request, not just the output; latch reset refused while hot or while E-stop is held; both watchdogs; `activeFaults`/`latchedFaults` masks | REQ-SAFE-003…012 |
 | B7 | `LinkFrames` | CRC16 known-answer vectors; a corrupted byte fails; duplicate `seq` is re-ACKed not re-applied; length mismatch rejected | REQ-FW-004/007 |
@@ -55,7 +58,7 @@ instrument and a result.** Photographs are evidence; memory is not.
 | C6 | Panel watchdog | power off the panel mid-session | authority removed within 5 s, `F_HMI_LINK_LOST`, panel shows LINK LOST on reconnect | open |
 | C7 | Probe interlock | disconnect the thermocouple during a run | heater off within one loop pass, `ERR,TC_INVALID_HEATER_OFF`, session aborted to cooling | open |
 | C8 | Over-temperature latch | force the limit in a controlled way (bench, not with beans) | latched, reset refused while hot | open |
-| C9 | SSR switching with a **lamp load** | scope or lamp on the heater SSR input; fan SSR too | commanded duty visible; fan on for any non-zero command, off at 0 | open |
+| C9 | Relay switching with a **lamp load** | scope or lamp on the heater SSR input; D8 drum relay too | commanded duty visible; D8 relay on for any live roast, off at idle | open |
 | C10 | Minimum on/off visible | request a small duty | pulses ≥ `GEN_HEATER_MIN_ON_MS`, gaps ≥ `GEN_HEATER_MIN_OFF_MS` | open |
 | C11 | Duty never exceeds ceiling | lamp load, all modes | ≤ `GEN_DUTY_CEILING_PCT` | open |
 | C12 | First element, current measured | clamp meter on one element | matches the nameplate calculation (docs/04 §3) | open |

@@ -33,7 +33,11 @@ static lv_obj_t *tempValue = NULL;
 static lv_obj_t *colorValue = NULL;
 static lv_obj_t *gasValue = NULL;
 static lv_obj_t *dutyValue = NULL;
-static lv_obj_t *motorValue = NULL;
+static lv_obj_t *dispenserValue = NULL;
+static lv_obj_t *dispenseStopBtn = NULL;
+static lv_obj_t *dispenseRunBtn = NULL;
+static lv_obj_t *heaterRelaySwitch = NULL;
+static lv_obj_t *drumRelaySwitch = NULL;
 static lv_obj_t *activeFaultsValue = NULL;
 static lv_obj_t *latchedFaultsValue = NULL;
 static lv_obj_t *eventRows[DIAG_EVENT_ROWS] = {NULL};
@@ -55,6 +59,11 @@ static void resetFaultsCb(lv_event_t *e) {
      the alert system with the controller's own reason text. */
 }
 
+static void calibrationCb(lv_event_t *e) {
+  (void)e;
+  loadScreen(SCREEN_CALIBRATION);
+}
+
 static void pairCb(lv_event_t *e) {
   (void)e;
   linkOpenPairing(millis());
@@ -64,14 +73,34 @@ static void pairCb(lv_event_t *e) {
             ALERT_INFO);
 }
 
-/* Drum motor is a service function: the controller only honours it while no
-   roast session is live (dispatchHmi refuses with SESSION_ACTIVE otherwise),
-   so these buttons are a manual test / cleaning aid, not the roast path.
+/* TB6600/NEMA17 bean dispenser is post-roast/idle only: the controller refuses
+   it during a live roast (SESSION_ACTIVE) or latched fault, so these buttons
+   are the after-roast dispensing / bench-test path, not the roast path.
    b = 0 keeps the firmware default speed. */
-static void motorCb(lv_event_t *e) {
+static void dispenseCb(lv_event_t *e) {
   const uint8_t cmd = (uint8_t)(intptr_t)lv_event_get_user_data(e);
-  if (!hmiCmdSetMotor(cmd, 0)) {
-    showAlert("LINK DOWN", "Could not send the motor command: no link.",
+  if (!hmiCmdSetDispenser(cmd, 0)) {
+    showAlert("LINK DOWN", "Could not send the dispenser command: no link.",
+              ALERT_ERROR);
+  }
+}
+
+static void heaterRelayCb(lv_event_t *e) {
+  (void)e;
+  if (!lv_obj_is_valid(heaterRelaySwitch)) return;
+  const bool on = lv_obj_has_state(heaterRelaySwitch, LV_STATE_CHECKED);
+  if (!hmiCmdSetHeaterRelay(on)) {
+    showAlert("LINK DOWN", "Could not send the heater relay command: no link.",
+              ALERT_ERROR);
+  }
+}
+
+static void drumRelayCb(lv_event_t *e) {
+  (void)e;
+  if (!lv_obj_is_valid(drumRelaySwitch)) return;
+  const bool on = lv_obj_has_state(drumRelaySwitch, LV_STATE_CHECKED);
+  if (!hmiCmdSetDrumRelay(on)) {
+    showAlert("LINK DOWN", "Could not send the drum relay command: no link.",
               ALERT_ERROR);
   }
 }
@@ -108,6 +137,41 @@ static lv_obj_t *createSectionTitle(lv_obj_t *parent, const char *text) {
   lv_obj_add_style(title, &style_text_label, 0);
   lv_obj_set_style_text_letter_space(title, 2, 0);
   return title;
+}
+
+static void setEnabled(lv_obj_t *obj, bool enabled) {
+  if (!lv_obj_is_valid(obj)) return;
+  if (enabled) {
+    lv_obj_clear_state(obj, LV_STATE_DISABLED);
+  } else {
+    lv_obj_add_state(obj, LV_STATE_DISABLED);
+  }
+}
+
+static lv_obj_t *createSwitchRow(lv_obj_t *parent, const char *label,
+                                 lv_event_cb_t cb) {
+  lv_obj_t *row = lv_obj_create(parent);
+  lv_obj_set_size(row, LV_PCT(100), 38);
+  lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(row, 0, 0);
+  lv_obj_set_style_pad_all(row, 0, 0);
+  lv_obj_set_scrollbar_mode(row, LV_SCROLLBAR_MODE_OFF);
+  lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+                        LV_FLEX_ALIGN_CENTER);
+
+  lv_obj_t *lbl = lv_label_create(row);
+  lv_label_set_text(lbl, label);
+  lv_obj_set_style_text_font(lbl, FONT_SMALL, 0);
+  lv_obj_set_style_text_color(lbl, COLOR_TEXT_PRIMARY, 0);
+
+  lv_obj_t *sw = lv_switch_create(row);
+  lv_obj_set_size(sw, 56, 28);
+  lv_obj_set_style_bg_color(sw, COLOR_BG_BUTTON, 0);
+  lv_obj_set_style_bg_color(sw, COLOR_SUCCESS,
+                            LV_PART_INDICATOR | LV_STATE_CHECKED);
+  lv_obj_add_event_cb(sw, cb, LV_EVENT_VALUE_CHANGED, NULL);
+  return sw;
 }
 
 lv_obj_t *createDiagnosticsScreen() {
@@ -167,7 +231,7 @@ lv_obj_t *createDiagnosticsScreen() {
   colorValue = createInfoRow(leftCard, "Colour sensor", "-");
   gasValue = createInfoRow(leftCard, "BME688 gas", "-");
   dutyValue = createInfoRow(leftCard, "Duty cmd/applied", "-");
-  motorValue = createInfoRow(leftCard, "Drum motor", "-");
+  dispenserValue = createInfoRow(leftCard, "Dispenser", "-");
   hmiInfoValue = createInfoRow(leftCard, "Panel uptime / heap", "-");
 
   /* ---------------- right: faults, events, actions ---------------- */
@@ -203,31 +267,50 @@ lv_obj_t *createDiagnosticsScreen() {
   }
 
   createDivider(rightCard);
-  createSectionTitle(rightCard, "DRUM MOTOR (idle only)");
+  createSectionTitle(rightCard, "BEAN DISPENSER (TB6600, idle/done)");
   {
-    lv_obj_t *motorRow = lv_obj_create(rightCard);
-    lv_obj_set_size(motorRow, LV_PCT(100), 40);
-    lv_obj_set_style_bg_opa(motorRow, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(motorRow, 0, 0);
-    lv_obj_set_style_pad_all(motorRow, 0, 0);
-    lv_obj_set_scrollbar_mode(motorRow, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_set_flex_flow(motorRow, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(motorRow, LV_FLEX_ALIGN_SPACE_BETWEEN,
+    lv_obj_t *dispenseRow = lv_obj_create(rightCard);
+    lv_obj_set_size(dispenseRow, LV_PCT(100), 40);
+    lv_obj_set_style_bg_opa(dispenseRow, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(dispenseRow, 0, 0);
+    lv_obj_set_style_pad_all(dispenseRow, 0, 0);
+    lv_obj_set_scrollbar_mode(dispenseRow, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_flex_flow(dispenseRow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(dispenseRow, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(motorRow, 6, 0);
+    lv_obj_set_style_pad_column(dispenseRow, 6, 0);
 
-    lv_obj_t *mStop = createButton(motorRow, "STOP", 100, 34, &style_btn_danger);
-    lv_obj_set_user_data(mStop, (void *)(intptr_t)MOTOR_CMD_STOP);
-    lv_obj_add_event_cb(mStop, motorCb, LV_EVENT_CLICKED, NULL);
+    dispenseStopBtn =
+        createButton(dispenseRow, "STOP", 100, 34, &style_btn_danger);
+    lv_obj_set_user_data(dispenseStopBtn, (void *)(intptr_t)MOTOR_CMD_STOP);
+    lv_obj_add_event_cb(dispenseStopBtn, dispenseCb, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *mFwd = createButton(motorRow, "FWD", 100, 34, &style_btn_nav);
-    lv_obj_set_user_data(mFwd, (void *)(intptr_t)MOTOR_CMD_FORWARD);
-    lv_obj_add_event_cb(mFwd, motorCb, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t *mRev = createButton(motorRow, "REV", 100, 34, &style_btn_nav);
-    lv_obj_set_user_data(mRev, (void *)(intptr_t)MOTOR_CMD_REVERSE);
-    lv_obj_add_event_cb(mRev, motorCb, LV_EVENT_CLICKED, NULL);
+    dispenseRunBtn =
+        createButton(dispenseRow, "DISPENSE", 110, 34, &style_btn_primary);
+    if (lv_obj_t *dl = lv_obj_get_child(dispenseRunBtn, 0)) {
+      lv_obj_set_style_text_font(dl, FONT_SMALL, 0);
+    }
+    lv_obj_set_user_data(dispenseRunBtn,
+                         (void *)(intptr_t)MOTOR_CMD_FORWARD);
+    lv_obj_add_event_cb(dispenseRunBtn, dispenseCb, LV_EVENT_CLICKED, NULL);
   }
+
+  createDivider(rightCard);
+  createSectionTitle(rightCard, "MANUAL RELAYS (idle only)");
+  heaterRelaySwitch = createSwitchRow(rightCard, "HEATER SSR  D6/D7",
+                                      heaterRelayCb);
+  drumRelaySwitch = createSwitchRow(rightCard,
+                                    "DRUM RELAY  D8 active-low",
+                                    drumRelayCb);
+
+  lv_obj_t *calBtn = createButton(rightCard,
+                                  LV_SYMBOL_SETTINGS " SENSOR CALIBRATION",
+                                  LV_PCT(100), 40, &style_btn_primary);
+  {
+    lv_obj_t *cl = lv_obj_get_child(calBtn, 0);
+    if (cl != NULL) lv_obj_set_style_text_font(cl, FONT_SMALL, 0);
+  }
+  lv_obj_add_event_cb(calBtn, calibrationCb, LV_EVENT_CLICKED, NULL);
 
   lv_obj_t *btnRow = lv_obj_create(rightCard);
   lv_obj_set_size(btnRow, LV_PCT(100), 50);
@@ -341,13 +424,53 @@ void updateDiagnosticsScreen() {
                           (unsigned)st.dutyCmd, (unsigned)st.dutyApp,
                           st.relayOn ? "on" : "off");
   }
-  if (lv_obj_is_valid(motorValue)) {
-    const char *mstate = st.motorOn
-        ? (st.motorDir ? "forward" : "reverse")
-        : "stopped";
-    lv_label_set_text_fmt(motorValue, "%s  %d sps", mstate, st.motorSpeedSps);
-    setValueColor(motorValue, st.motorOn ? COLOR_SUCCESS : COLOR_TEXT_SECONDARY);
+  if (lv_obj_is_valid(dispenserValue)) {
+    const char *dstate = st.dispenserOn ? "dispensing" : "stopped";
+    lv_label_set_text_fmt(dispenserValue, "%s  %d sps", dstate,
+                          st.dispenserSpeedSps);
+    setValueColor(dispenserValue,
+                  st.dispenserOn ? COLOR_SUCCESS : COLOR_TEXT_SECONDARY);
   }
+
+  /* Manual relay switches follow the controller's actual outputs. Both are
+     idle-only; a live roast owns the heater and the D8 roasting-drum relay. */
+  const bool relayLive = connected &&
+                         (st.roastState == ROAST_RUNNING ||
+                          st.roastState == ROAST_HOLD ||
+                          st.roastState == ROAST_COOLING);
+  const bool relayAllowed =
+      connected && !relayLive && st.faultsLatched == 0 &&
+      (st.faultsActive & F_ESTOP) == 0;
+  if (lv_obj_is_valid(dispenseStopBtn)) {
+    setEnabled(dispenseStopBtn, relayAllowed && st.dispenserOn);
+  }
+  if (lv_obj_is_valid(dispenseRunBtn)) {
+    setEnabled(dispenseRunBtn, relayAllowed);
+  }
+  if (lv_obj_is_valid(heaterRelaySwitch)) {
+    if (!lv_obj_has_state(heaterRelaySwitch, LV_STATE_PRESSED)) {
+      if (connected && st.relayOn) {
+        lv_obj_add_state(heaterRelaySwitch, LV_STATE_CHECKED);
+      } else {
+        lv_obj_clear_state(heaterRelaySwitch, LV_STATE_CHECKED);
+      }
+    }
+    const bool tempOk =
+        st.tempC10 != INT16_MIN &&
+        (st.tempQuality == TEMP_OK || st.tempQuality == TEMP_DEGRADED);
+    setEnabled(heaterRelaySwitch, relayAllowed && tempOk);
+  }
+  if (lv_obj_is_valid(drumRelaySwitch)) {
+    if (!lv_obj_has_state(drumRelaySwitch, LV_STATE_PRESSED)) {
+      if (connected && st.drumPct > 0) {
+        lv_obj_add_state(drumRelaySwitch, LV_STATE_CHECKED);
+      } else {
+        lv_obj_clear_state(drumRelaySwitch, LV_STATE_CHECKED);
+      }
+    }
+    setEnabled(drumRelaySwitch, relayAllowed);
+  }
+
   if (lv_obj_is_valid(hmiInfoValue)) {
     lv_label_set_text_fmt(hmiInfoValue, "%lu s / %lu KB",
                           (unsigned long)(millis() / 1000UL),

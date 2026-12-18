@@ -19,7 +19,9 @@ struct Command {
   enum Type {
     NONE = 0,
     SET_HEATER,
-    SET_FAN,
+    SET_FAN,          // legacy percentage alias for the D8 drum relay
+    SET_MOTOR_RELAY,  // D8 roasting-drum relay, on/off
+    SET_DISPENSER,    // TB6600/NEMA17 bean dispenser, on/off
     SET_AUDIO,
     CMD_ESTOP,
     CMD_RESET,
@@ -31,6 +33,8 @@ struct Command {
   Type type = NONE;
   bool heaterOn = false;
   uint8_t fanPct = 0;
+  bool motorRelayOn = false;
+  bool dispenserOn = false;
   uint16_t audioThreshold = 0;
 };
 

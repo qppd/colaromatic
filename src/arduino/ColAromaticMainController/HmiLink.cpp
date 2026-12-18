@@ -211,7 +211,7 @@ void HmiLink::sendStateLine(const LinkState &st) {
   Serial1.print(',');
   Serial1.print(st.dutyApp);
   Serial1.print(',');
-  Serial1.print(st.fanPct);
+  Serial1.print(st.drumPct);
   Serial1.print(',');
   Serial1.print(st.relayOn);
   Serial1.print(',');
@@ -231,9 +231,9 @@ void HmiLink::sendStateLine(const LinkState &st) {
   Serial1.print(',');
   Serial1.print(st.roastScore);
   Serial1.print(',');
-  Serial1.print(st.motorOn);
+  Serial1.print(st.dispenserOn);
   Serial1.print(',');
-  Serial1.print(st.motorDir);
+  Serial1.print(st.dispenserDir);
   Serial1.print(',');
   Serial1.print((unsigned long)st.redHz);
   Serial1.print(',');
@@ -247,7 +247,7 @@ void HmiLink::sendStateLine(const LinkState &st) {
   Serial1.print(',');
   Serial1.print(st.enoseTempC10);
   Serial1.print(',');
-  Serial1.println(st.motorSpeedSps);
+  Serial1.println(st.dispenserSpeedSps);
 }
 
 void HmiLink::service(uint32_t nowMs, const LinkState &state) {
@@ -308,6 +308,61 @@ void HmiLink::sendAck(uint32_t cmdSeq, uint8_t result, uint8_t opcode,
   Serial1.print(',');
   sendText(_lastAck.text);
   Serial1.println();
+}
+
+void HmiLink::sendCapture(const LinkCalCapture &cap) {
+  Serial1.print(F("K,"));
+  Serial1.print((unsigned long)cap.calSeq);
+  Serial1.print(',');
+  Serial1.print((unsigned)cap.profileIdx);
+  Serial1.print(',');
+  Serial1.print((unsigned)cap.stage);
+  Serial1.print(',');
+  Serial1.print((unsigned long)cap.sessionMs);
+  Serial1.print(',');
+  Serial1.print(cap.tempC10);
+  Serial1.print(',');
+  Serial1.print(cap.rorCpm10);
+  Serial1.print(',');
+  Serial1.print(cap.setpointC10);
+  Serial1.print(',');
+  Serial1.print((unsigned)cap.dutyPct);
+  Serial1.print(',');
+  Serial1.print((unsigned)cap.drumPct);
+  Serial1.print(',');
+  Serial1.print((unsigned long)cap.redHz);
+  Serial1.print(',');
+  Serial1.print((unsigned long)cap.greenHz);
+  Serial1.print(',');
+  Serial1.print((unsigned long)cap.blueHz);
+  Serial1.print(',');
+  Serial1.print((unsigned long)cap.clearHz);
+  Serial1.print(',');
+  Serial1.print((unsigned)cap.ratio1000);
+  Serial1.print(',');
+  Serial1.print((unsigned)cap.roastScore);
+  Serial1.print(',');
+  Serial1.print((unsigned)cap.colorStatus);
+  Serial1.print(',');
+  Serial1.print((long)cap.gasOhmMilli);
+  Serial1.print(',');
+  Serial1.print(cap.enoseTempC10);
+  Serial1.print(',');
+  Serial1.print(cap.humidityPct10);
+  Serial1.print(',');
+  Serial1.print(cap.pressureHpa10);
+  Serial1.print(',');
+  Serial1.print((unsigned)cap.enoseFlag);
+  Serial1.print(',');
+  Serial1.print((unsigned)cap.enoseWarmup);
+  Serial1.print(',');
+  Serial1.print((unsigned)cap.tempQuality);
+  Serial1.print(',');
+  Serial1.print((unsigned)cap.sampleCount);
+  Serial1.print(',');
+  Serial1.print((unsigned)cap.validFlags);
+  Serial1.print(',');
+  Serial1.println((unsigned)cap.reserved);
 }
 
 void HmiLink::sendEvent(uint8_t type, uint8_t a, uint8_t b, uint16_t value,

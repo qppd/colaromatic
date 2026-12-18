@@ -1,4 +1,11 @@
-# 07 — Colour measurement and calibration
+# 07 - Colour measurement and calibration
+
+> **Panel workflow (HMI):** Diagnostics → SENSOR CALIBRATION can capture a
+> TCS3200 dark/bright baseline while idle (stored in the controller EEPROM) and
+> log per-profile, per-roast-stage sensor fingerprints during live roasts
+> (stored in panel NVS). These captures are observational evidence for the
+> calibration work in this document; they do **not** replace the measured
+> colour target or make the browning ratio a validated L*a*b* measurement.
 
 > **Current state: there is no measured colour calibration in this repository,
 > and there is no colorimetry on the machine.** The firmware reports the

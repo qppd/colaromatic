@@ -266,7 +266,7 @@ lv_obj_t *createDashboardScreen() {
   createValueCard(cardsRow, "RoR \xC2\xB0" "C/min", &rorValueLabel,
                   COLOR_CHART_ROR, 105);
   createValueCard(cardsRow, "Duty %", &dutyValueLabel, COLOR_ACCENT, 100);
-  createValueCard(cardsRow, "score /100", &scoreLabel, COLOR_CHART_COLOR,
+  createValueCard(cardsRow, "bean colour", &scoreLabel, COLOR_CHART_COLOR,
                   100);
   lv_obj_t *stageCard = createValueCard(cardsRow, "stage", &stageValueLabel,
                                         COLOR_TEXT_PRIMARY, 125);
@@ -275,7 +275,10 @@ lv_obj_t *createDashboardScreen() {
      over the value. */
   lv_obj_set_style_text_font(rorValueLabel, FONT_MEDIUM, 0);
   lv_obj_set_style_text_font(dutyValueLabel, FONT_MEDIUM, 0);
-  lv_obj_set_style_text_font(scoreLabel, FONT_MEDIUM, 0);
+  lv_obj_set_style_text_font(scoreLabel, FONT_SMALL, 0);
+  lv_obj_set_width(scoreLabel, LV_PCT(100));
+  lv_label_set_long_mode(scoreLabel, LV_LABEL_LONG_CLIP);
+  lv_obj_set_style_text_align(scoreLabel, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_set_style_text_font(stageValueLabel, FONT_SMALL, 0);
   lv_obj_set_width(stageValueLabel, LV_PCT(100));
   lv_label_set_long_mode(stageValueLabel, LV_LABEL_LONG_CLIP);
@@ -335,17 +338,17 @@ lv_obj_t *createDashboardScreen() {
   lv_obj_set_style_pad_row(rawCard, 0, 0);
 
   rawTempLabel = lv_label_create(rawCard);
-  lv_label_set_text(rawTempLabel, "TC --   CLR --   R --  G --  B --");
+  lv_label_set_text(rawTempLabel, "BEAN COLOUR: --");
   lv_obj_set_style_text_font(rawTempLabel, FONT_SMALL, 0);
   lv_obj_set_style_text_color(rawTempLabel, COLOR_TEXT_PRIMARY, 0);
 
   rawEnvLabel = lv_label_create(rawCard);
-  lv_label_set_text(rawEnvLabel, "GAS --   RH --   P --   BME --");
+  lv_label_set_text(rawEnvLabel, "AROMA: --");
   lv_obj_set_style_text_font(rawEnvLabel, FONT_SMALL, 0);
   lv_obj_set_style_text_color(rawEnvLabel, COLOR_TEXT_SECONDARY, 0);
 
   rawActLabel = lv_label_create(rawCard);
-  lv_label_set_text(rawActLabel, "DUTY --   FAN --   MOTOR --   RELAY --");
+  lv_label_set_text(rawActLabel, "DUTY --   DRUM --   DISP --   HEATER --");
   lv_obj_set_style_text_font(rawActLabel, FONT_SMALL, 0);
   lv_obj_set_style_text_color(rawActLabel, COLOR_TEXT_SECONDARY, 0);
 
@@ -504,14 +507,12 @@ void updateDashboardScreen() {
   if (lv_obj_is_valid(dutyBar)) {
     lv_bar_set_value(dutyBar, connected ? (int)st.dutyApp : 0, LV_ANIM_OFF);
   }
-  /* Roast score: an uncalibrated browning proxy (0 = charred .. 100 = raw),
-     not a colour measurement (REQ-COL-004 / docs/13). Shown only while the
-     sensor is valid so a dead channel never masquerades as a reading. */
+  /* Bean colour: the controller's uncalibrated browning proxy, translated to
+     a roast name an operator recognises. It is a display-only hint, not a
+     calibrated colour measurement (REQ-COL-004 / docs/13). */
   if (lv_obj_is_valid(scoreLabel)) {
     if (connected && st.roastScore != LINK_ROAST_SCORE_NA) {
-      char buf[8];
-      snprintf(buf, sizeof(buf), "%u", (unsigned)st.roastScore);
-      lv_label_set_text(scoreLabel, buf);
+      lv_label_set_text(scoreLabel, hmiBeanColourShortText(st.roastScore));
       lv_obj_set_style_text_color(scoreLabel, COLOR_CHART_COLOR, 0);
     } else {
       lv_label_set_text(scoreLabel, "--");
@@ -524,8 +525,12 @@ void updateDashboardScreen() {
   }
   if (lv_obj_is_valid(stageMethodLabel)) {
     if (connected) {
-      lv_label_set_text(stageMethodLabel,
-                        st.stageConfirmed ? "confirmed" : "estimated");
+      if (st.stageMethod == METHOD_TIMER) {
+        lv_label_set_text(stageMethodLabel, "timer");
+      } else {
+        lv_label_set_text(stageMethodLabel,
+                          st.stageConfirmed ? "confirmed" : "estimated");
+      }
     } else {
       lv_label_set_text(stageMethodLabel, "");
     }
@@ -545,33 +550,37 @@ void updateDashboardScreen() {
   }
   if (lv_obj_is_valid(qualityLabel)) {
     if (connected) {
-      lv_label_set_text_fmt(qualityLabel, "temp %s   colour %s   gas %s",
-                            hmiTempQualityText(st.tempQuality),
-                            hmiColorStatusText(st.colorStatus),
-                            st.gasOhmMilli == INT32_MIN ? "n/a" : "ok");
+      const uint8_t rs = st.roastState;
+      if (rs == ROAST_RUNNING || rs == ROAST_HOLD) {
+        lv_label_set_text(qualityLabel, "Timer roast  \xC2\xB7  sensors display only");
+      } else if (rs == ROAST_COOLING) {
+        lv_label_set_text(qualityLabel, "Cooling  \xC2\xB7  sensors display only");
+      } else if (rs == ROAST_DONE) {
+        lv_label_set_text(qualityLabel, "Roast complete  \xC2\xB7  ready to dispense");
+      } else {
+        lv_label_set_text(qualityLabel, "Ready  \xC2\xB7  timer roast mode");
+      }
     } else {
       lv_label_set_text(qualityLabel, "no telemetry");
     }
   }
-  /* ---- raw sensors ---- */
+  /* ---- raw sensors / operator wording ---- */
   if (lv_obj_is_valid(rawTempLabel) && lv_obj_is_valid(rawEnvLabel) &&
       lv_obj_is_valid(rawActLabel)) {
     if (!connected) {
-      lv_label_set_text(rawTempLabel, "TC --   CLR --   R --  G --  B --");
-      lv_label_set_text(rawEnvLabel, "GAS --   RH --   P --   BME --");
-      lv_label_set_text(rawActLabel, "DUTY --   FAN --   MOTOR --   RELAY --");
+      lv_label_set_text(rawTempLabel, "BEAN COLOUR: --");
+      lv_label_set_text(rawEnvLabel, "AROMA: --");
+      lv_label_set_text(rawActLabel, "DUTY --   DRUM --   DISP --   HEATER --");
     } else {
       char tc[16];
       char gas[20];
       char rh[16];
-      char pres[20];
-      char bme[16];
       char buf[96];
 
       if (st.tempC10 == INT16_MIN) {
         snprintf(tc, sizeof(tc), "--");
       } else {
-        uiFmtTenths(tc, sizeof(tc), st.tempC10, false, "C");
+        uiFmtTenths(tc, sizeof(tc), st.tempC10, false, " C");
       }
       uiFmtGasKOhm(gas, sizeof(gas), st.gasOhmMilli, "k");
       if (st.humidityPct10 == INT16_MIN) {
@@ -579,31 +588,23 @@ void updateDashboardScreen() {
       } else {
         uiFmtTenths(rh, sizeof(rh), st.humidityPct10, false, "%");
       }
-      if (st.pressureHpa10 == 0) {
-        snprintf(pres, sizeof(pres), "--");
-      } else {
-        uiFmtTenths(pres, sizeof(pres), (int32_t)st.pressureHpa10, false,
-                    "hPa");
-      }
-      if (st.enoseTempC10 == INT16_MIN) {
-        snprintf(bme, sizeof(bme), "--");
-      } else {
-        uiFmtTenths(bme, sizeof(bme), st.enoseTempC10, false, "C");
-      }
 
-      snprintf(buf, sizeof(buf), "TC %s   CLR %lu   R %lu  G %lu  B %lu", tc,
-               (unsigned long)st.clearHz, (unsigned long)st.redHz,
-               (unsigned long)st.greenHz, (unsigned long)st.blueHz);
+      const char *colour = (st.roastScore != LINK_ROAST_SCORE_NA)
+                               ? hmiBeanColourText(st.roastScore)
+                               : "--";
+      const char *aroma = hmiAromaText(st.gasOhmMilli);
+
+      snprintf(buf, sizeof(buf), "BEAN COLOUR: %s   probe %s", colour, tc);
       lv_label_set_text(rawTempLabel, buf);
 
-      snprintf(buf, sizeof(buf), "GAS %s   RH %s   P %s   BME %s", gas, rh,
-               pres, bme);
+      snprintf(buf, sizeof(buf), "AROMA: %s   gas %s   RH %s", aroma, gas, rh);
       lv_label_set_text(rawEnvLabel, buf);
 
       snprintf(buf, sizeof(buf),
-               "DUTY %u/%u%%   FAN %u%%   MOTOR %d sps   RELAY %s",
+               "DUTY %u/%u%%   DRUM %s   DISP %s   HEATER %s",
                (unsigned)st.dutyApp, (unsigned)st.dutyCmd,
-               (unsigned)st.fanPct, (int)st.motorSpeedSps,
+               st.drumPct > 0 ? "ON" : "OFF",
+               st.dispenserOn ? "ON" : "OFF",
                st.relayOn ? "ON" : "OFF");
       lv_label_set_text(rawActLabel, buf);
     }

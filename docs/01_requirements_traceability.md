@@ -95,10 +95,10 @@ in docs/17 §3. No firmware in this repository has been flashed or run.
 | REQ-FUZ-004 | The controller is not the sole over-temperature protection | §9.2 | `HeaterSafety` | Latches remove heater authority independently of any commanded duty | `CODE` (software) / `PENDING-HW` (independent cutoff) |
 | REQ-FUZ-005 | Rule base tuned and compared against a baseline | §9.5 | — | Documented metrics vs baseline | `PENDING-TRIAL` |
 | REQ-FUZ-006 | Membership boundaries justified by measured data | §9.4 | — | Boundaries derived from measured roasts | `PENDING-TRIAL` / `REQUIRES-APPROVAL` |
-| REQ-CTRL-001 | Automatic mode is two loops in series: colour error → setpoint → duty | §9.1 | `ColorSetpoint::setpointC`, `RoastControl::onControlTick` | Setpoint derived from colour, duty from the PID | `CODE` |
-| REQ-CTRL-002 | PID uses derivative on measurement and conditional integration | §9.2 | `Pid::compute` | No derivative kick on a setpoint step; no windup through the duty ceiling | `CODE` |
-| REQ-CTRL-003 | An unusable colour reading falls back to the trajectory / operator setpoint | §9.1 | `RoastControl::onControlTick`, `targetAt` | Missing or saturated colour never produces a meaningless target | `CODE` |
-| REQ-CTRL-004 | Manual duty mode for commissioning and baselines | §13.2 | `RoastControl` (`MODE_MANUAL`), panel duty slider | Fixed duty without the PID | `CODE` |
+| REQ-CTRL-001 | Automatic mode is two loops in series: colour error → setpoint → duty | §9.1 | `ColorSetpoint::setpointC`, `RoastControl::onControlTick` | Setpoint derived from colour, duty from the PID | `CODE (DORMANT)` — compiled only under `GEN_TIMER_ROAST_DEMO = 0`; the shipped build runs `timerDuty()` instead |
+| REQ-CTRL-002 | PID uses derivative on measurement and conditional integration | §9.2 | `Pid::compute` | No derivative kick on a setpoint step; no windup through the duty ceiling | `CODE (DORMANT)` — same switch |
+| REQ-CTRL-003 | An unusable colour reading falls back to the trajectory / operator setpoint | §9.1 | `RoastControl::onControlTick`, `targetAt` | Missing or saturated colour never produces a meaningless target | `CODE (DORMANT)` — same switch |
+| REQ-CTRL-004 | Manual duty mode for commissioning and baselines | §13.2 | `RoastControl` (`MODE_MANUAL`), panel duty slider | Fixed duty without the PID | `CODE` — in timer demo mode the slider becomes a **cap** on the profile duty (`timerDuty`) |
 | REQ-CTRL-005 | A live session fixes the mode and the profile | §13.2 | `RoastControl::setMode/selectProfile` | Entering automatic or switching profile mid-roast is refused | `CODE` |
 
 ## F. E-nose
@@ -140,7 +140,7 @@ in docs/17 §3. No firmware in this repository has been flashed or run.
 | REQ-GUI-002 | Dashboard shows every required live value | §13.1 | `dashboard_screen.cpp` | Temperature, target, RoR, duty, stage, mode, session time, link state | `PARTIAL` — colour is shown as calibration status and light level, not as a colour value or ΔE |
 | REQ-GUI-003 | Live charts for temperature, RoR, colour and gas | §13.3 | `analytics_screen.cpp` | Charts render from live telemetry | `CODE` — temperature with target, RoR, clear channel, gas; history restarts when the screen is re-opened |
 | REQ-GUI-004 | Start prevented when sensors are invalid or an interlock is active | §13.2 | `RoastControl::start`, `dispatchHmi` | Start refused, with the reason shown | `CODE` |
-| REQ-GUI-005 | Stopping the heater does not stop cooling or ventilation | §13.2 | `RoastControl::beginCooling`, `ColAromatic.ino` | Cooling runs with the heater off and the fan at full | `CODE` |
+| REQ-GUI-005 | Stopping the heater does not stop cooling or mixing | §13.2 | `RoastControl::beginCooling`, `ColAromaticMainController.ino` | Cooling runs with the heater off and the D8 roasting-drum relay on | `CODE` |
 | REQ-GUI-006 | Completion appears only after the stopping conditions are met | §13.4 | `RoastControl`, `alert_popup.cpp` | Popup only on DONE | `CODE` |
 | REQ-GUI-007 | Completion reports the session summary | §13.4 | `alert_popup.cpp` | Colour, gas, temperature, RoR, duration, profile, reason | `PARTIAL` — session time only; the rest of the summary needs the recorder |
 | REQ-GUI-008 | Export actions available from the GUI and the API | §13.3, §15.3 | — | Downloads return logged data unchanged | `NOT-IMPLEMENTED` |
@@ -163,7 +163,7 @@ in docs/17 §3. No firmware in this repository has been flashed or run.
 | ID | Requirement | Source | Module | Acceptance criterion | Status |
 |---|---|---|---|---|---|
 | REQ-SAFE-001 | Independent over-temperature protection not relying on the ESP32 | §16 | — | Cutoff removes heater power with the controller powered off | `PENDING-HW` |
-| REQ-SAFE-002 | Correct SSR switching method and heatsinking | §16 | `HeaterSafety::service`, `setFan` | SSR type confirmed; duty within limits; fan on/off only | `PENDING-HW` |
+| REQ-SAFE-002 | Correct SSR switching method and heatsinking | §16 | `HeaterSafety::service`, `setDrumRelay` | SSR type confirmed; duty within limits; D8 drum relay on/off only | `PENDING-HW` |
 | REQ-SAFE-003 | Over-temperature fault latches and removes heater authority | §16 | `HeaterSafety` | Latched until reset while cool | `CODE` — process limit latches; the on-board backstop clears on hysteresis |
 | REQ-SAFE-004 | Probe disconnection or implausible value → defined safe state | §16 | `HeaterSafety`, `ColAromatic.ino` | Heater off, session aborted, cooling started | `CODE` |
 | REQ-SAFE-005 | Rate-of-rise runaway detection | §16 | `RoastControl`, `HeaterSafety::latchRunaway` | Latched after 3 consecutive evaluations | `CODE` (threshold `REQUIRES-APPROVAL`) |
@@ -207,8 +207,8 @@ in docs/17 §3. No firmware in this repository has been flashed or run.
 3. SSR type (zero-cross vs random-fire) — determines whether time-proportioning
    is legal.
 4. Heater voltage/current per element and the resulting protection sizing.
-5. Whether the second heater SSR channel is wired, and confirmation that the fan
-   has its own SSR (on/off only).
+5. Whether the second heater SSR channel is wired, and confirmation that the
+   D8 active-low roasting-drum relay is on/off only.
 6. Probe arrangement: drum/environment temperature vs bean temperature.
 7. BME688 sampling arrangement (headspace vs exhaust vs diluted sample).
 8. Whether an acoustic channel is available for crack detection.
