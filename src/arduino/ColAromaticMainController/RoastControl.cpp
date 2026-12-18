@@ -573,7 +573,7 @@ uint8_t RoastControl::start(uint8_t profileIdx, int16_t setpoint10,
   _sessionStartMs = _nowMs;
   _sessionEndMs = 0;
   _lastSensorMs = _nowMs;
-  _lastControlMs = _nowMs;          // first control tick on the next pass
+  _lastControlMs = 0;          // first control tick on the VERY next pass
   _coolingStartMs = 0;
   _coolingTempOk = false;
   _stage = STAGE_CHARGE;
@@ -629,7 +629,7 @@ uint8_t RoastControl::resume(const char *&text) {
     return ACK_STATE;
   }
   _hold = false;
-  _lastControlMs = _nowMs;  // recompute duty on the next pass
+  _lastControlMs = 0;  // recompute duty on the next pass
   _pid.reset(_filtC);       // do not carry the pre-hold integral across
   text = "OK";
   return ACK_OK;
@@ -661,7 +661,7 @@ uint8_t RoastControl::setDuty(uint8_t pct, const char *&text) {
     text = "OK";
   }
   if (_state == ROAST_RUNNING && !_hold) {
-    _lastControlMs = _nowMs;  // apply on the next pass
+    _lastControlMs = 0;  // apply immediately on the next pass
   }
   return ACK_OK;
 }
