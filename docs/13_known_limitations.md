@@ -104,9 +104,9 @@ live in `CONF.h`.
 * **The shipped timer demo control law is PID-closed-loop on a target
   temperature** (`GenTimerProfiles.h`). The timer picks a target temperature
   per phase, and the PID drives the SSR duty to hold the thermocouple at that
-  target. The PID gains (`PID_KP=1.5`, `PID_KI=0.03`, `PID_KD=0` in `CONF.h`)
-  are engineering placeholders and have never been tuned against real
-  roasts. The duty ceiling (30 % while `GEN_DUTY_CEILING_PCT` is in
+  target. The PID gains (`PID_KP=4`, `PID_KI=0`, `PID_KD=22` in `CONF.h`,
+  PID_v1 display gains) were taken from the operator's previous working
+  closed-loop projects and have not yet been validated on this machine. The
   effect) caps the PID output, so in a cold room the PID may saturate at the
   ceiling and not reach the target temperature — the target is a goal, not a
   guarantee.

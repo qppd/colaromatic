@@ -105,14 +105,13 @@
 #define CONF_ROAST_GREEN_MARGIN      12
 
 /* --- PID temperature control (REQUIRES_CALIBRATION) -------------------- */
-/* Parallel form, gains per second:
-     duty% = kp*e + ki*∫e dt - kd*dT/dt,  e = setpoint - filtered temperature
-   Placeholders sized for the 2 s control period and the 30 % commissioning
-   ceiling. ki is small on purpose: the drum has a long lag, and the integral
-   is what overshoots if it is tuned on a cold machine. */
-#define PID_KP                  1.5f  // % per °C
-#define PID_KI                  0.03f // % per (°C·s)
-#define PID_KD                  0.0f  // % per (°C/s)
+/* PID_v1 display gains (the shipped timer demo heater uses the PID_v1 library,
+   DIRECT action, 2 s control period). P=4 / I=0 / D=22 are the values that
+   worked on the operator's previous closed-loop projects. ki is 0 on purpose:
+   the drum has a long lag, and a running integral is what overshoots. */
+#define PID_KP                  4.0f    // P (display)
+#define PID_KI                  0.0f    // I (display)
+#define PID_KD                  22.0f   // D (display)
 #define PID_INTEGRAL_MIN_PCT    (-20.0f)
 #define PID_INTEGRAL_MAX_PCT    100.0f
 
