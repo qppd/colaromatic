@@ -28,3 +28,4 @@ docs/contract/
 # 3D model and slicer files in model folders
 **/model/**/*.stl
 **/model/**/*.gcode
+**/model/**/*.3mf
